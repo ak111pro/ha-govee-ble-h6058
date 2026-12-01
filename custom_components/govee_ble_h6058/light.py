@@ -28,6 +28,9 @@ PARALLEL_UPDATES = 0
 # After a command, ignore the lamp's reported power state for this long: a keep-alive reply
 # that was already in flight could still show the old state.
 POWER_SYNC_HOLDOFF = 3.5
+# The light turns unavailable only after the BLE link has been down this long, so the routine
+# reconnects (lamp idle timeout, proxy hiccups) do not make it flap.
+AVAILABILITY_GRACE = 45.0
 
 
 async def async_setup_entry(
@@ -40,7 +43,10 @@ async def async_setup_entry(
 
 
 class GoveeLight(GoveeEntity, LightEntity):
-    """The lamp. State is optimistic and follows the lamp's power reports."""
+    """The lamp. State is optimistic and follows the lamp's power reports.
+
+    Available while the BLE link is up, and for AVAILABILITY_GRACE seconds after it drops.
+    """
 
     _attr_name = None
     _attr_translation_key = "lamp"
@@ -54,6 +60,7 @@ class GoveeLight(GoveeEntity, LightEntity):
         self._attr_is_on = device.power
         self._last_command = 0.0
         self._holdoff_unsub: CALLBACK_TYPE | None = None
+        self._unavailable_unsub: CALLBACK_TYPE | None = None
 
     async def async_added_to_hass(self) -> None:
         """Follow the lamp's real on/off state (restart, physical button, app)."""
@@ -62,6 +69,9 @@ class GoveeLight(GoveeEntity, LightEntity):
         if self._device.power is not None:
             self._attr_is_on = self._device.power
         self.async_on_remove(self._cancel_holdoff)
+        self.async_on_remove(self._cancel_unavailable_timer)
+        # Not connected yet (startup): the grace period starts now.
+        self._sync_availability()
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on, optionally with brightness, colour or colour temperature."""
@@ -90,13 +100,45 @@ class GoveeLight(GoveeEntity, LightEntity):
 
     @callback
     def _handle_device_update(self) -> None:
+        changed = self._sync_availability()
         power = self._device.power
-        if power is None or power == self._attr_is_on:
-            return
-        if time.monotonic() - self._last_command < POWER_SYNC_HOLDOFF:
-            return
-        self._attr_is_on = power
-        self.async_write_ha_state()
+        if (
+            power is not None
+            and power != self._attr_is_on
+            and time.monotonic() - self._last_command >= POWER_SYNC_HOLDOFF
+        ):
+            self._attr_is_on = power
+            changed = True
+        if changed:
+            self.async_write_ha_state()
+
+    @callback
+    def _sync_availability(self) -> bool:
+        """Follow the link state; True when availability changed now."""
+        if self._device.connected:
+            self._cancel_unavailable_timer()
+            if not self._attr_available:
+                self._attr_available = True
+                return True
+            return False
+        if self._attr_available and self._unavailable_unsub is None:
+            self._unavailable_unsub = async_call_later(
+                self.hass, AVAILABILITY_GRACE, self._grace_expired
+            )
+        return False
+
+    @callback
+    def _grace_expired(self, _now: Any = None) -> None:
+        self._unavailable_unsub = None
+        if not self._device.connected and self._attr_available:
+            self._attr_available = False
+            self.async_write_ha_state()
+
+    @callback
+    def _cancel_unavailable_timer(self) -> None:
+        if self._unavailable_unsub is not None:
+            self._unavailable_unsub()
+            self._unavailable_unsub = None
 
     @callback
     def _cancel_holdoff(self) -> None:

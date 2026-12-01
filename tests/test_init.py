@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from unittest.mock import patch
+from datetime import timedelta
+from unittest.mock import AsyncMock, patch
 
 import pytest
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.govee_ble_h6058 import light as light_module
 from custom_components.govee_ble_h6058.const import DOMAIN
@@ -28,6 +30,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from .conftest import ADDRESS, make_entry
 
@@ -89,6 +92,64 @@ async def test_not_ready_when_no_scanner_sees_the_lamp(hass: HomeAssistant, mock
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_unsupported_model_fails_permanently(hass: HomeAssistant, mock_link, ble_device):
+    """An unknown model is a setup error, not a retry loop."""
+    entry = make_entry(model="H0000")
+    entry.add_to_hass(hass)
+    with patch(FROM_ADDRESS, return_value=ble_device):
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert "H0000" in entry.reason
+
+
+def _advance(hass: HomeAssistant, seconds: float) -> None:
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=seconds))
+
+
+async def test_light_unavailable_once_the_link_stays_down(hass: HomeAssistant, setup_lamp):
+    entry, _send, _stop = setup_lamp
+    device = entry.runtime_data
+    device.handle_state(True)
+    _reply(entry, 0x01, bytes([0x01, 0x00, 0x5C]))
+    await hass.async_block_till_done()
+    assert hass.states.get(LIGHT).state == STATE_ON
+
+    device.handle_state(False)
+    await hass.async_block_till_done()
+    assert hass.states.get(LIGHT).state == STATE_ON  # still within the grace period
+
+    _advance(hass, light_module.AVAILABILITY_GRACE + 1)
+    await hass.async_block_till_done()
+    assert hass.states.get(LIGHT).state == STATE_UNAVAILABLE
+
+    device.handle_state(True)  # back at once, with the lamp's last reported state
+    await hass.async_block_till_done()
+    assert hass.states.get(LIGHT).state == STATE_ON
+
+
+async def test_brief_reconnect_does_not_flap(hass: HomeAssistant, setup_lamp):
+    entry, _send, _stop = setup_lamp
+    device = entry.runtime_data
+    device.handle_state(True)
+    await hass.async_block_till_done()
+    device.handle_state(False)
+    _advance(hass, light_module.AVAILABILITY_GRACE / 2)
+    await hass.async_block_till_done()
+    device.handle_state(True)
+    await hass.async_block_till_done()
+    _advance(hass, light_module.AVAILABILITY_GRACE * 2)
+    await hass.async_block_till_done()
+    assert hass.states.get(LIGHT).state != STATE_UNAVAILABLE
+
+
+async def test_light_unavailable_when_the_link_never_comes_up(hass: HomeAssistant, setup_lamp):
+    assert hass.states.get(LIGHT).state != STATE_UNAVAILABLE
+    _advance(hass, light_module.AVAILABILITY_GRACE + 1)
+    await hass.async_block_till_done()
+    assert hass.states.get(LIGHT).state == STATE_UNAVAILABLE
 
 
 async def test_status_reply_updates_power_and_battery(hass: HomeAssistant, setup_lamp):
@@ -233,3 +294,24 @@ async def test_unload_stops_the_link(hass: HomeAssistant, setup_lamp):
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.NOT_LOADED
     stop.assert_awaited_once()
+
+
+async def test_unload_removes_platforms_before_stopping_the_link(hass: HomeAssistant, setup_lamp):
+    entry, _send, stop = setup_lamp
+    unload_platforms = hass.config_entries.async_unload_platforms
+
+    async def _unload(*args):
+        stop.assert_not_awaited()
+        return await unload_platforms(*args)
+
+    with patch.object(hass.config_entries, "async_unload_platforms", side_effect=_unload):
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    stop.assert_awaited_once()
+
+
+async def test_failed_platform_unload_keeps_the_link(hass: HomeAssistant, setup_lamp):
+    entry, _send, stop = setup_lamp
+    with patch.object(hass.config_entries, "async_unload_platforms", AsyncMock(return_value=False)):
+        assert not await hass.config_entries.async_unload(entry.entry_id)
+    assert entry.state is ConfigEntryState.FAILED_UNLOAD
+    stop.assert_not_awaited()

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.1 – 2026-12-01
+
+### Fixed
+
+- The light now turns **unavailable** when the BLE link to the lamp has been down for 45 s,
+  instead of keeping its last (assumed) state forever. It becomes available again as soon as the
+  link is back; reconnects shorter than 45 s do not change it.
+- A config entry with an unsupported model now fails permanently with a clear message instead of
+  retrying setup forever.
+- Unloading removes the entities first and closes the BLE link only when that succeeded.
+
 ## 0.1.0 – 2026-10-28
 
 First public release. Built from a private single-lamp integration that has controlled a Govee

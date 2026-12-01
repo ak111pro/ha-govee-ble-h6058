@@ -6,7 +6,7 @@ from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 
 from .const import CONF_MODEL, DOMAIN, MODELS
 from .device import GoveeDevice
@@ -21,7 +21,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoveeConfigEntry) -> boo
     address: str = entry.data[CONF_ADDRESS]
     model = MODELS.get(entry.data[CONF_MODEL])
     if model is None:
-        raise ConfigEntryNotReady(
+        # Permanent: retrying cannot make an unknown model supported.
+        raise ConfigEntryError(
             translation_domain=DOMAIN,
             translation_key="unsupported_model",
             translation_placeholders={"model": entry.data[CONF_MODEL]},
@@ -44,5 +45,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoveeConfigEntry) -> boo
 
 async def async_unload_entry(hass: HomeAssistant, entry: GoveeConfigEntry) -> bool:
     """Unload one lamp and close its BLE connection."""
-    await entry.runtime_data.link.async_stop()
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        # Only once the entities are gone; a failed unload keeps a working lamp.
+        await entry.runtime_data.link.async_stop()
+    return unloaded
