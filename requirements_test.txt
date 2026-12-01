@@ -1,13 +1,15 @@
-# Home Assistant 2026.2.3 test harness
-pytest-homeassistant-custom-component==0.13.316
-# Requirements of the bluetooth and usb components of Home Assistant 2026.2.3
+# Home Assistant 2026.10.4 test harness (requires Python 3.14)
+pytest-homeassistant-custom-component==0.13.375
+# Requirements of the bluetooth and usb components of Home Assistant 2026.10.4
 # (pytest-homeassistant-custom-component installs core only)
-aiousbwatcher==1.1.1
-bleak==2.1.1
-bleak-retry-connector==4.4.3
-bluetooth-adapters==2.1.0
-bluetooth-auto-recovery==1.5.3
-bluetooth-data-tools==1.28.4
-dbus-fast==3.1.2
-habluetooth==5.8.0
-pyserial==3.5
+aiousbwatcher==1.1.2
+bleak==3.0.2
+bleak-retry-connector==4.7.1
+bluetooth-adapters==2.4.0
+bluetooth-auto-recovery==1.6.4
+bluetooth-data-tools==1.29.24
+dbus-fast==5.0.22
+habluetooth==7.1.2
+serialx==1.11.0
+# Linter, same version as the ruff job in CI
+ruff==0.16.10

@@ -6,8 +6,12 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from pytest_homeassistant_custom_component.common import async_fire_time_changed
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
 
+from custom_components.govee_ble_h6058 import PLATFORMS
 from custom_components.govee_ble_h6058 import light as light_module
 from custom_components.govee_ble_h6058.const import DOMAIN
 from custom_components.govee_ble_h6058.diagnostics import async_get_config_entry_diagnostics
@@ -24,7 +28,7 @@ from homeassistant.components.light import (
     ATTR_RGB_COLOR,
     ColorMode,
 )
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -177,7 +181,7 @@ async def test_firmware_goes_to_the_device(
 ):
     entry, _send, _stop = setup_lamp
     _reply(entry, 0x06, b"1.01.11")
-    device = device_registry.async_get_device(identifiers={(DOMAIN, ADDRESS)})
+    device = device_registry.async_get_device_by_identifier((DOMAIN, ADDRESS), entry.entry_id)
     assert device.sw_version == "1.01.11"
     assert device.model == "H6058"
     assert device.manufacturer == "Govee"
@@ -185,23 +189,30 @@ async def test_firmware_goes_to_the_device(
 
 
 async def test_firmware_lookup_is_scoped_to_the_config_entry(
-    hass: HomeAssistant, setup_lamp, device_registry: dr.DeviceRegistry
+    hass: HomeAssistant, mock_link, ble_device, device_registry: dr.DeviceRegistry
 ):
-    """On HA 2026.10+ the device is looked up within its own config entry."""
-    entry, _send, _stop = setup_lamp
-    device = device_registry.async_get_device(identifiers={(DOMAIN, ADDRESS)})
-    calls = []
+    """Since HA 2026.10 identifiers are unique per config entry only.
 
-    def by_identifier(_registry, identifier, config_entry_id):
-        calls.append((identifier, config_entry_id))
-        return device
+    A device of another entry with the same identifier, registered first, keeps its data.
+    """
+    other = MockConfigEntry(
+        domain=DOMAIN, title="Other", unique_id="other", disabled_by=ConfigEntryDisabler.USER
+    )
+    other.add_to_hass(hass)
+    foreign = device_registry.async_get_or_create(
+        config_entry_id=other.entry_id, identifiers={(DOMAIN, ADDRESS)}, name="Other"
+    )
+    entry = make_entry()
+    entry.add_to_hass(hass)
+    with patch(FROM_ADDRESS, return_value=ble_device):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
 
-    with patch.object(
-        dr.DeviceRegistry, "async_get_device_by_identifier", by_identifier, create=True
-    ):
-        _reply(entry, 0x06, b"1.02.03")
-    assert calls == [((DOMAIN, ADDRESS), entry.entry_id)]
-    assert device_registry.async_get(device.id).sw_version == "1.02.03"
+    _reply(entry, 0x06, b"1.02.03")
+    lamp = device_registry.async_get_device_by_identifier((DOMAIN, ADDRESS), entry.entry_id)
+    assert lamp.id != foreign.id
+    assert lamp.sw_version == "1.02.03"
+    assert device_registry.async_get(foreign.id).sw_version is None
 
 
 async def test_turn_on_with_brightness_and_colour(hass: HomeAssistant, setup_lamp):
@@ -311,7 +322,13 @@ async def test_unload_removes_platforms_before_stopping_the_link(hass: HomeAssis
 
 async def test_failed_platform_unload_keeps_the_link(hass: HomeAssistant, setup_lamp):
     entry, _send, stop = setup_lamp
+    unload_platforms = hass.config_entries.async_unload_platforms
     with patch.object(hass.config_entries, "async_unload_platforms", AsyncMock(return_value=False)):
         assert not await hass.config_entries.async_unload(entry.entry_id)
     assert entry.state is ConfigEntryState.FAILED_UNLOAD
     stop.assert_not_awaited()
+    assert hass.states.get(LIGHT) is not None
+
+    # A failed unload keeps the entities until Home Assistant restarts. Remove them here, as
+    # the restart would, so the light's availability timer does not outlive the test.
+    assert await unload_platforms(entry, PLATFORMS)
