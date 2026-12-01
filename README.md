@@ -28,6 +28,8 @@ command.
 - The light **follows the lamp's real power state** (physical button, after a restart); after
   a command the commanded state is held for a few seconds, so a reply already in flight cannot
   flip it back
+- The light turns **unavailable** when the BLE link has been down for 45 s (short reconnects
+  do not make it flap) and available again as soon as the link is back
 - H6058 only: **battery**, **charging** and **plugged in** sensors (diagnostic), read from the
   same keep-alive reply
 - **Firmware version** on the device page

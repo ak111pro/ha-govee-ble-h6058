@@ -78,5 +78,5 @@
     "custom_components.govee_ble_h6058"
   ],
   "requirements": [],
-  "version": "0.1.0"
+  "version": "0.1.1"
 }

@@ -116,7 +116,7 @@
       "message": "Noch kein verbindungsfähiger Bluetooth-Adapter oder Proxy sieht die Lampe {address}."
     },
     "unsupported_model": {
-      "message": "Das Modell {model} wird nicht unterstützt."
+      "message": "Das Modell {model} wird von dieser Version der Integration nicht unterstützt."
     },
     "send_failed": {
       "message": "Der Befehl konnte nicht per Bluetooth an {name} gesendet werden: {error}"
