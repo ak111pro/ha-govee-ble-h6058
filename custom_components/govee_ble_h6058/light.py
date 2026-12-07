@@ -21,7 +21,13 @@ from . import GoveeConfigEntry
 from .const import DOMAIN
 from .device import GoveeDevice
 from .entity import GoveeEntity
-from .protocol import brightness_frame, color_temp_frame, power_frame, rgb_frame
+from .protocol import (
+    ColorReading,
+    brightness_frame,
+    color_temp_frame,
+    power_frame,
+    rgb_frame,
+)
 
 PARALLEL_UPDATES = 0
 
@@ -56,6 +62,8 @@ class GoveeLight(GoveeEntity, LightEntity):
         super().__init__(device)
         self._attr_min_color_temp_kelvin = device.model.min_kelvin
         self._attr_max_color_temp_kelvin = device.model.max_kelvin
+        # Required from the first state write, before any colour reply arrives; the first
+        # 0xAA 0x05 reading corrects it.
         self._attr_color_mode = ColorMode.RGB
         self._attr_is_on = device.power
         self._last_command = 0.0
@@ -68,6 +76,10 @@ class GoveeLight(GoveeEntity, LightEntity):
         self._device.sync_device_registry()
         if self._device.power is not None:
             self._attr_is_on = self._device.power
+        if self._device.reported_brightness is not None:
+            self._attr_brightness = self._device.reported_brightness
+        if self._device.reported_color is not None:
+            self._adopt_reported_color(self._device.reported_color)
         self.async_on_remove(self._cancel_holdoff)
         self.async_on_remove(self._cancel_unavailable_timer)
         # Not connected yet (startup): the grace period starts now.
@@ -99,15 +111,46 @@ class GoveeLight(GoveeEntity, LightEntity):
         await self._send([power_frame(False)])
 
     @callback
+    def _adopt_reported_color(self, color: ColorReading) -> bool:
+        """Apply the lamp's reported colour; True when an attribute changed.
+
+        White RGB with a Kelvin value in range is what `color_temp_frame()` writes, so it
+        is read back as a colour temperature; anything else is an RGB colour.
+        """
+        kelvin_valid = (
+            self._attr_min_color_temp_kelvin <= color.kelvin <= self._attr_max_color_temp_kelvin
+        )
+        if color.rgb == (0xFF, 0xFF, 0xFF) and kelvin_valid:
+            if (
+                self._attr_color_mode != ColorMode.COLOR_TEMP
+                or self._attr_color_temp_kelvin != color.kelvin
+            ):
+                self._attr_color_mode = ColorMode.COLOR_TEMP
+                self._attr_color_temp_kelvin = color.kelvin
+                return True
+            return False
+        if self._attr_color_mode != ColorMode.RGB or self._attr_rgb_color != color.rgb:
+            self._attr_color_mode = ColorMode.RGB
+            self._attr_rgb_color = color.rgb
+            return True
+        return False
+
+    @callback
     def _handle_device_update(self) -> None:
         changed = self._sync_availability()
+        # A keep-alive reply already in flight may predate our last command; trust the lamp's
+        # report only once the hold-off is over.
+        reported = time.monotonic() - self._last_command >= POWER_SYNC_HOLDOFF
         power = self._device.power
-        if (
-            power is not None
-            and power != self._attr_is_on
-            and time.monotonic() - self._last_command >= POWER_SYNC_HOLDOFF
-        ):
+        if power is not None and power != self._attr_is_on and reported:
             self._attr_is_on = power
+            changed = True
+        brightness = self._device.reported_brightness
+        if brightness is not None and brightness != self._attr_brightness and reported:
+            self._attr_brightness = brightness
+            changed = True
+        color = self._device.reported_color
+        if color is not None and reported and self._adopt_reported_color(color):
             changed = True
         if changed:
             self.async_write_ha_state()

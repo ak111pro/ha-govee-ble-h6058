@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 
 from homeassistant.components import bluetooth
@@ -11,7 +12,20 @@ from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceIn
 
 from .ble import GoveeBleLink
 from .const import DOMAIN, ModelInfo
-from .protocol import CMD_FIRMWARE, CMD_POWER, StatusReading, decode_firmware, decode_status
+from .protocol import (
+    CMD_BRIGHTNESS,
+    CMD_COLOR,
+    CMD_FIRMWARE,
+    CMD_POWER,
+    ColorReading,
+    StatusReading,
+    decode_brightness,
+    decode_color,
+    decode_firmware,
+    decode_status,
+)
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class GoveeDevice:
@@ -28,6 +42,10 @@ class GoveeDevice:
         self.connected = False
         self.firmware: str | None = None
         self.status: StatusReading | None = None
+        # Brightness the lamp reported to a 0xAA 0x04 query, on its own 0-brightness_max scale.
+        self.reported_brightness_raw: int | None = None
+        # Colour (RGB and Kelvin) the lamp reported to a 0xAA 0x05 query.
+        self.reported_color: ColorReading | None = None
         self._listeners: list[Callable[[], None]] = []
         self.link = GoveeBleLink(
             name,
@@ -46,6 +64,13 @@ class GoveeDevice:
     def power(self) -> bool | None:
         """Power state the lamp last reported."""
         return self.status.power if self.status else None
+
+    @property
+    def reported_brightness(self) -> int | None:
+        """Brightness the lamp last reported, scaled to Home Assistant's 0-255."""
+        if self.reported_brightness_raw is None:
+            return None
+        return round(self.reported_brightness_raw / self.model.brightness_max * 255)
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -87,11 +112,24 @@ class GoveeDevice:
     @callback
     def handle_frame(self, cmd: int, payload: bytes) -> None:
         """Called for every valid 0xAA reply from the lamp."""
+        _LOGGER.debug("%s: reply 0x%02x %s", self.name, cmd, bytes(payload).hex(" "))
         changed = False
         if cmd == CMD_POWER:
             status = decode_status(payload)
             if status != self.status:
                 self.status = status
+                changed = True
+        elif cmd == CMD_BRIGHTNESS:
+            brightness = decode_brightness(payload)
+            if brightness is not None and brightness > self.model.brightness_max:
+                brightness = None
+            if brightness != self.reported_brightness_raw:
+                self.reported_brightness_raw = brightness
+                changed = True
+        elif cmd == CMD_COLOR:
+            color = decode_color(payload)
+            if color != self.reported_color:
+                self.reported_color = color
                 changed = True
         elif cmd == CMD_FIRMWARE:
             firmware = decode_firmware(payload)
