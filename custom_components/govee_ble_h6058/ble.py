@@ -18,7 +18,14 @@ import time
 from bleak.backends.device import BLEDevice
 from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
 
-from .protocol import CMD_FIRMWARE, CMD_POWER, parse_frame, query_frame
+from .protocol import (
+    CMD_BRIGHTNESS,
+    CMD_COLOR,
+    CMD_FIRMWARE,
+    CMD_POWER,
+    parse_frame,
+    query_frame,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,6 +41,9 @@ CONNECT_WAIT = 25.0
 RECONNECT_DELAYS = (1, 3, 5, 10, 20, 30, 60)
 # A session shorter than this counts as a failed attempt (avoids a tight connect/drop loop).
 MIN_STABLE_SESSION = 3.0
+# Every Nth keep-alive tick, the brightness and colour queries go out as well, so the entities
+# can follow changes made with the lamp's own button (~N * KEEPALIVE_INTERVAL refresh).
+EXTRA_QUERY_EVERY = 3
 
 
 class GoveeBleLink:
@@ -58,6 +68,7 @@ class GoveeBleLink:
         self._write_lock = asyncio.Lock()
         self._last_tx = 0.0
         self._stopping = False
+        self._query_count = 0
 
     @property
     def connected(self) -> bool:
@@ -179,6 +190,12 @@ class GoveeBleLink:
                 due = self._last_tx + KEEPALIVE_INTERVAL - time.monotonic()
                 if due <= 0:
                     await self._write_query(client, CMD_POWER)
+                    self._query_count += 1
+                    if self._query_count % EXTRA_QUERY_EVERY == 0:
+                        # Read-only brightness and colour queries; the lamp answers with
+                        # 0xAA 0x04 / 0xAA 0x05 frames that report its real state.
+                        await self._write_query(client, CMD_BRIGHTNESS)
+                        await self._write_query(client, CMD_COLOR, [0x01])
                     continue
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(self._drop.wait(), due)
@@ -194,9 +211,11 @@ class GoveeBleLink:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(client.disconnect(), 5)
 
-    async def _write_query(self, client: BleakClientWithServiceCache, cmd: int) -> None:
+    async def _write_query(
+        self, client: BleakClientWithServiceCache, cmd: int, payload: Iterable[int] = ()
+    ) -> None:
         async with self._write_lock:
-            await client.write_gatt_char(UUID_WRITE, query_frame(cmd), False)
+            await client.write_gatt_char(UUID_WRITE, query_frame(cmd, payload), False)
             self._last_tx = time.monotonic()
 
     async def _backoff(self, failures: int) -> None:
