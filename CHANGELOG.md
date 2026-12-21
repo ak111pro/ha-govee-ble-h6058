@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- *Charging* and *Plugged in* now turn unavailable, like the light, when the lamp has been out of
+  reach for 45 s, instead of keeping their last value forever. *Battery* keeps the last level.
+
 ### Fixed
 
 - A command that had to wait for a reconnect no longer shows the light in its old on/off state
