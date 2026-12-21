@@ -49,6 +49,7 @@ class GoveeLight(GoveeLinkEntity, LightEntity):
         self._pending = 0  # commands being sent
         # What reached the lamp; shown again when a command fails.
         self._sent: dict[str, Any] = {
+            "_attr_is_on": None,
             "_attr_brightness": None,
             "_attr_color_mode": ColorMode.RGB,
             "_attr_rgb_color": None,
@@ -119,31 +120,33 @@ class GoveeLight(GoveeLinkEntity, LightEntity):
         try:
             await self._device.link.send(frames)
         except ConnectionError as exc:
-            self._pending -= 1
-            if not self._pending:
-                self._apply(self._sent)
-                if self._device.power is not None:
-                    self._attr_is_on = self._device.power
-            self.async_write_ha_state()
+            self._finish_send(None)
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="send_failed",
                 translation_placeholders={"name": self._device.name, "error": str(exc)},
             ) from exc
         except asyncio.CancelledError:
-            # E.g. an automation in restart mode: the frames may be out already.
-            self._pending -= 1
-            self._sent.update(state)
+            # E.g. an automation in restart mode. With the link up the frames are probably out.
+            self._finish_send(state if self._device.connected else None)
             raise
-        self._pending -= 1
-        self._sent.update(state)
         self._last_command = time.monotonic()
-        # Again: while waiting for a reconnect the lamp's reports still showed the old state.
+        self._finish_send(state)
+
+    @callback
+    def _finish_send(self, sent: dict[str, Any] | None) -> None:
+        """Publish the state after a command; `sent` is None when it did not reach the lamp."""
+        self._pending -= 1
+        if sent is not None:
+            self._sent.update(sent)
         if not self._pending:
+            # Also after a success: while waiting for a reconnect the lamp's reports still showed
+            # the old state.
             self._apply(self._sent)
-        # No polling: publish the commanded state now, then re-check the lamp's report once the
-        # hold-off is over.
+            if sent is None and self._device.power is not None:
+                self._attr_is_on = self._device.power
         self.async_write_ha_state()
+        # No polling: re-check the lamp's report once the hold-off is over.
         self._cancel_holdoff()
         self._holdoff_unsub = async_call_later(
             self.hass, POWER_SYNC_HOLDOFF + 0.2, self._recheck_power

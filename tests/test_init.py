@@ -363,6 +363,29 @@ async def test_next_command_sees_the_commanded_state_during_a_send(hass: HomeAss
     assert hass.states.get(LIGHT).attributes[ATTR_BRIGHTNESS] == 140
 
 
+@pytest.mark.parametrize(("connected", "brightness"), [(True, 200), (False, 50)])
+async def test_cancelled_command(hass: HomeAssistant, setup_lamp, connected, brightness):
+    """Sent with the link up, not sent while waiting for a reconnect; power reports still count."""
+    entry, send, _stop = setup_lamp
+    device = entry.runtime_data
+    device.handle_state(True)
+    _reply(entry, 0x01, bytes([0x01, 0x00, 0x5C]))
+    await hass.services.async_call(
+        "light", "turn_on", {ATTR_ENTITY_ID: LIGHT, ATTR_BRIGHTNESS: 50}, blocking=True
+    )
+    device.handle_state(connected)
+    send.side_effect = asyncio.CancelledError
+    light = hass.data["entity_components"]["light"].get_entity(LIGHT)
+    with pytest.raises(asyncio.CancelledError):
+        await light.async_turn_on(brightness=200)
+    assert hass.states.get(LIGHT).attributes[ATTR_BRIGHTNESS] == brightness
+
+    with patch.object(light_module, "POWER_SYNC_HOLDOFF", 0):
+        _reply(entry, 0x01, bytes([0x00, 0x00, 0x5C]))  # the lamp says it is off
+        await hass.async_block_till_done()
+    assert hass.states.get(LIGHT).state == STATE_OFF
+
+
 async def test_failed_send_keeps_brightness_and_colour(hass: HomeAssistant, setup_lamp):
     entry, send, _stop = setup_lamp
     _reply(entry, 0x01, bytes([0x01, 0x00, 0x5C]))
