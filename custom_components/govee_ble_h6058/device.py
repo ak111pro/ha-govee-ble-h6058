@@ -42,10 +42,9 @@ class GoveeDevice:
         self.connected = False
         self.firmware: str | None = None
         self.status: StatusReading | None = None
-        # Brightness the lamp reported to a 0xAA 0x04 query, on its own 0-brightness_max scale.
-        self.reported_brightness_raw: int | None = None
-        # Colour (RGB and Kelvin) the lamp reported to a 0xAA 0x05 query.
-        self.reported_color: ColorReading | None = None
+        # Gets every brightness (0-brightness_max) and colour the lamp reports. Not stored: an old
+        # reading must not come back after a newer command.
+        self.on_reading: Callable[[int | ColorReading], None] | None = None
         self._listeners: list[Callable[[], None]] = []
         self.link = GoveeBleLink(
             name,
@@ -64,13 +63,6 @@ class GoveeDevice:
     def power(self) -> bool | None:
         """Power state the lamp last reported."""
         return self.status.power if self.status else None
-
-    @property
-    def reported_brightness(self) -> int | None:
-        """Brightness the lamp last reported, scaled to Home Assistant's 0-255."""
-        if self.reported_brightness_raw is None:
-            return None
-        return round(self.reported_brightness_raw / self.model.brightness_max * 255)
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -116,18 +108,11 @@ class GoveeDevice:
             if status != self.status:
                 self.status = status
                 changed = True
-        elif cmd == CMD_BRIGHTNESS:
-            brightness = decode_brightness(payload)
-            if brightness is not None and brightness > self.model.brightness_max:
-                brightness = None
-            if brightness != self.reported_brightness_raw:
-                self.reported_brightness_raw = brightness
-                changed = True
-        elif cmd == CMD_COLOR:
-            color = decode_color(payload)
-            if color != self.reported_color:
-                self.reported_color = color
-                changed = True
+        elif cmd in (CMD_BRIGHTNESS, CMD_COLOR):
+            decode = decode_brightness if cmd == CMD_BRIGHTNESS else decode_color
+            reading = decode(payload)
+            if reading is not None and self.on_reading is not None:
+                self.on_reading(reading)
         elif cmd == CMD_FIRMWARE:
             firmware = decode_firmware(payload)
             if firmware and firmware != self.firmware:

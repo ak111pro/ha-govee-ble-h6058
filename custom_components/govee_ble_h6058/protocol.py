@@ -58,14 +58,18 @@ def power_frame(on: bool) -> bytes:
     return build_frame(HEAD_COMMAND, CMD_POWER, [0x01 if on else 0x00])
 
 
-def brightness_frame(brightness: int, brightness_max: int) -> bytes:
+def lamp_brightness(brightness: int, brightness_max: int) -> int:
     """Brightness from Home Assistant's 1-255 scale to the lamp's 1-`brightness_max` scale.
 
-    Never sends 0, so the lowest Home Assistant brightness stays the lamp's lowest step.
+    Never 0, so the lowest Home Assistant brightness stays the lamp's lowest step.
     """
     brightness = max(0, min(255, int(brightness)))
-    value = round(brightness / 255 * brightness_max)
-    return build_frame(HEAD_COMMAND, CMD_BRIGHTNESS, [max(1, min(brightness_max, value))])
+    return max(1, min(brightness_max, round(brightness / 255 * brightness_max)))
+
+
+def brightness_frame(brightness: int, brightness_max: int) -> bytes:
+    """Set the brightness, given on Home Assistant's 1-255 scale."""
+    return build_frame(HEAD_COMMAND, CMD_BRIGHTNESS, [lamp_brightness(brightness, brightness_max)])
 
 
 def rgb_frame(red: int, green: int, blue: int) -> bytes:

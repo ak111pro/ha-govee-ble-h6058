@@ -68,7 +68,6 @@ class GoveeBleLink:
         self._write_lock = asyncio.Lock()
         self._last_tx = 0.0
         self._stopping = False
-        self._query_count = 0
 
     @property
     def connected(self) -> bool:
@@ -188,16 +187,15 @@ class GoveeBleLink:
         try:
             await self._write_query(client, CMD_FIRMWARE)
             await self._write_query(client, CMD_POWER)
+            await self._query_light(client)
+            ticks = 0
             while not self._stopping and not self._drop.is_set() and client.is_connected:
                 due = self._last_tx + KEEPALIVE_INTERVAL - time.monotonic()
                 if due <= 0:
                     await self._write_query(client, CMD_POWER)
-                    self._query_count += 1
-                    if self._query_count % EXTRA_QUERY_EVERY == 0:
-                        # Read-only brightness and colour queries; the lamp answers with
-                        # 0xAA 0x04 / 0xAA 0x05 frames that report its real state.
-                        await self._write_query(client, CMD_BRIGHTNESS)
-                        await self._write_query(client, CMD_COLOR, [0x01])
+                    ticks += 1
+                    if ticks % EXTRA_QUERY_EVERY == 0:
+                        await self._query_light(client)
                     continue
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(self._drop.wait(), due)
@@ -212,6 +210,11 @@ class GoveeBleLink:
             _LOGGER.debug("%s: BLE link down", self._name)
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(client.disconnect(), 5)
+
+    async def _query_light(self, client: BleakClientWithServiceCache) -> None:
+        """Ask for brightness and colour; the lamp answers with 0xAA 0x04 / 0xAA 0x05 frames."""
+        await self._write_query(client, CMD_BRIGHTNESS)
+        await self._write_query(client, CMD_COLOR, [0x01])
 
     async def _write_query(
         self, client: BleakClientWithServiceCache, cmd: int, payload: Iterable[int] = ()
