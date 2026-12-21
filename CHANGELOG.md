@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Requires Home Assistant 2026.12.0 or newer. On an older version, stay on the current release.
+- *Charging* and *Plugged in* now turn unavailable, like the light, when the lamp has been out of
+  reach for 45 s, instead of keeping their last value forever. *Battery* keeps the last level.
+
+### Fixed
+
+- A command that had to wait for a reconnect no longer shows the light in its old on/off state
+  for a few seconds after it reached the lamp.
+- A failed command no longer leaves the light on a brightness or colour that never reached the
+  lamp.
+- When the lamp drops the connection right after connecting, the pause between attempts now grows
+  from 1 s to 10 s instead of staying at 1 s.
+
 ## 0.1.1 – 2026-12-01
 
 ### Fixed

@@ -50,11 +50,6 @@
     }
   },
   "entity": {
-    "light": {
-      "lamp": {
-        "name": "Lamp"
-      }
-    },
     "sensor": {
       "battery": {
         "name": "Battery",

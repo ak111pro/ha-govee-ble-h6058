@@ -56,18 +56,18 @@ have one that uses the same protocol, a device report is welcome too.
 
 ## Installation
 
-### HACS (custom repository)
+### Marketplace (custom repository)
 
-1. In HACS open the three-dot menu, choose **Custom repositories**.
+1. In the Marketplace (formerly HACS) open the three-dot menu, choose **Custom repositories**.
 2. Add `https://github.com/ak111pro/ha-govee-ble-h6058` with category **Integration**.
-3. Search for **Govee BLE H6058** in HACS, download it and restart Home Assistant.
+3. Search for **Govee BLE H6058**, download it and restart Home Assistant.
 
 ### Manual
 
 Copy the folder `custom_components/govee_ble_h6058` of this repository into the
 `custom_components` folder of your Home Assistant configuration and restart Home Assistant.
 
-Requires Home Assistant 2025.8.0 or newer.
+Requires Home Assistant 2026.12.0 or newer.
 
 ## Setup
 
@@ -101,8 +101,12 @@ on the device page and Home Assistant offers to rename the entity ids as well.
 | Charging | binary sensor (diagnostic) | H6058 only. Matches the Govee app's charging icon |
 | Plugged in | binary sensor (diagnostic) | H6058 only. External power connected; plugged in and not charging means full |
 
-Brightness and colour are not read back from the lamp: after a restart, or when they are
-changed with the button or the app, Home Assistant shows the last values it set.
+The light, *Charging* and *Plugged in* turn unavailable when the lamp has been out of reach for
+45 seconds. *Battery* keeps the last level, so you can still see it when the lamp has run empty.
+
+Brightness and colour are not read back from the lamp: Home Assistant shows the last values it
+set, also when they are changed with the button or the app, and none after a restart until it
+sets them again.
 
 ## Limitations
 
@@ -131,7 +135,7 @@ pytest
 ruff check custom_components tests && ruff format --check custom_components tests
 ```
 
-The test harness runs on Home Assistant 2026.10.4, which needs Python 3.14. The tests use a
+The test harness runs on Home Assistant 2026.12.3, which needs Python 3.14. The tests use a
 mocked Bluetooth link and never connect to a real lamp.
 
 ## Credits

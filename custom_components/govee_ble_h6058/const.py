@@ -41,7 +41,7 @@ MODELS: dict[str, ModelInfo] = {
 # Govee lamps advertise "<prefix>_<model>_<last 4 hex digits of the MAC>",
 # for example "Govee_H6058_E5F6". Older firmware uses "ihoment_", some models "GBK_".
 NAME_PREFIXES = ("Govee", "ihoment", "GBK")
-_NAME_RE = re.compile(r"^(?:Govee|ihoment|GBK)_(H[0-9A-Z]{4})(?:_|$)", re.IGNORECASE)
+_NAME_RE = re.compile(rf"^(?:{'|'.join(NAME_PREFIXES)})_(H[0-9A-Z]{{4}})(?:_|$)", re.IGNORECASE)
 
 
 def model_from_name(name: str | None) -> str | None:

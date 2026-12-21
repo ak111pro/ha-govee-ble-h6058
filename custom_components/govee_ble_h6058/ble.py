@@ -80,6 +80,7 @@ class GoveeBleLink:
     async def run(self) -> None:
         """Supervisor loop; run as a background task until cancelled or async_stop()."""
         failures = 0
+        short_sessions = 0
         try:
             while not self._stopping:
                 device = self._get_device()
@@ -94,7 +95,6 @@ class GoveeBleLink:
                         device,
                         self._name,
                         disconnected_callback=self._handle_disconnect,
-                        ble_device_callback=self._get_device,
                         max_attempts=3,
                     )
                 except asyncio.CancelledError:
@@ -121,9 +121,11 @@ class GoveeBleLink:
                     break
                 if time.monotonic() - started < MIN_STABLE_SESSION:
                     # Lamp dropped us almost at once: back off instead of a tight loop.
-                    failures = 1
-                    await self._backoff(failures)
+                    # At most 10 s, so the light's 45 s availability grace is not used up.
+                    short_sessions += 1
+                    await self._backoff(min(short_sessions, 4))
                 else:
+                    short_sessions = 0
                     await asyncio.sleep(0.3)
         finally:
             await self._close_client()

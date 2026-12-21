@@ -119,6 +119,36 @@ async def test_reconnects_after_the_lamp_drops_the_link(fast_keepalive):
             await _stop(link, task, patcher)
 
 
+async def test_short_sessions_back_off_and_a_stable_one_resets():
+    delays: list[int] = []
+    link = ble.GoveeBleLink(
+        "Test lamp", lambda: BLEDevice("A1:B2:C3:D4:E5:F6", "Govee_H6058_E5F6", None)
+    )
+
+    sessions = 0
+
+    async def dropped_at_once(*_args, **_kwargs):
+        nonlocal sessions
+        sessions += 1
+        ble.MIN_STABLE_SESSION = 0 if sessions == 7 else 3.0  # the seventh counts as stable
+        client = FakeClient(None)
+        client.is_connected = False
+        return client
+
+    async def backoff(failures):
+        delays.append(ble.RECONNECT_DELAYS[failures - 1])
+        if len(delays) == 8:
+            await link.async_stop()
+
+    with (
+        patch.object(ble, "establish_connection", dropped_at_once),
+        patch.object(ble, "MIN_STABLE_SESSION", 3.0),
+        patch.object(link, "_backoff", backoff),
+    ):
+        await asyncio.wait_for(link.run(), 5)
+    assert delays == [1, 3, 5, 10, 10, 10, 1, 3]
+
+
 async def test_send_fails_when_the_lamp_stays_unreachable():
     link = ble.GoveeBleLink("Test lamp", lambda: None)
     with patch.object(ble, "CONNECT_WAIT", 0.05), pytest.raises(ConnectionError):

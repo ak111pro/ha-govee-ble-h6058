@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
+import logging
 
 from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant, callback
@@ -49,7 +49,7 @@ class GoveeDevice:
         self._listeners: list[Callable[[], None]] = []
         self.link = GoveeBleLink(
             name,
-            # Re-resolved on every connection attempt so the best connectable scanner is used.
+            # Re-resolved in every connection round so the best connectable scanner is used.
             lambda: bluetooth.async_ble_device_from_address(hass, address, connectable=True),
             on_frame=self.handle_frame,
             on_state=self.handle_state,
@@ -75,16 +75,13 @@ class GoveeDevice:
     @property
     def device_info(self) -> DeviceInfo:
         """Shared by all entities so they end up on one device."""
-        info = DeviceInfo(
+        return DeviceInfo(
             identifiers={(DOMAIN, self.address)},
             connections={(CONNECTION_BLUETOOTH, self.address)},
             name=self.name,
             manufacturer="Govee",
             model=self.model.model,
         )
-        if self.firmware:
-            info["sw_version"] = self.firmware
-        return info
 
     @callback
     def async_add_listener(self, update: Callable[[], None]) -> Callable[[], None]:
@@ -147,11 +144,6 @@ class GoveeDevice:
             return
         registry = dr.async_get(self._hass)
         identifier = (DOMAIN, self.address)
-        # Since HA 2026.10 a lookup by identifier belongs to one config entry; the old
-        # async_get_device(identifiers=...) is deprecated and stops working in 2027.8.
-        if hasattr(registry, "async_get_device_by_identifier"):
-            device = registry.async_get_device_by_identifier(identifier, self._entry_id)
-        else:
-            device = registry.async_get_device(identifiers={identifier})
+        device = registry.async_get_device_by_identifier(identifier, self._entry_id)
         if device is not None and device.sw_version != self.firmware:
             registry.async_update_device(device.id, sw_version=self.firmware)

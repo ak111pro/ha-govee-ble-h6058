@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from pytest_homeassistant_custom_component.common import (
+from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
 )
@@ -15,6 +16,7 @@ from custom_components.govee_ble_h6058 import PLATFORMS
 from custom_components.govee_ble_h6058 import light as light_module
 from custom_components.govee_ble_h6058.const import DOMAIN
 from custom_components.govee_ble_h6058.diagnostics import async_get_config_entry_diagnostics
+from custom_components.govee_ble_h6058.entity import AVAILABILITY_GRACE
 from custom_components.govee_ble_h6058.protocol import (
     brightness_frame,
     color_temp_frame,
@@ -125,7 +127,7 @@ async def test_light_unavailable_once_the_link_stays_down(hass: HomeAssistant, s
     await hass.async_block_till_done()
     assert hass.states.get(LIGHT).state == STATE_ON  # still within the grace period
 
-    _advance(hass, light_module.AVAILABILITY_GRACE + 1)
+    _advance(hass, AVAILABILITY_GRACE + 1)
     await hass.async_block_till_done()
     assert hass.states.get(LIGHT).state == STATE_UNAVAILABLE
 
@@ -140,18 +142,18 @@ async def test_brief_reconnect_does_not_flap(hass: HomeAssistant, setup_lamp):
     device.handle_state(True)
     await hass.async_block_till_done()
     device.handle_state(False)
-    _advance(hass, light_module.AVAILABILITY_GRACE / 2)
+    _advance(hass, AVAILABILITY_GRACE / 2)
     await hass.async_block_till_done()
     device.handle_state(True)
     await hass.async_block_till_done()
-    _advance(hass, light_module.AVAILABILITY_GRACE * 2)
+    _advance(hass, AVAILABILITY_GRACE * 2)
     await hass.async_block_till_done()
     assert hass.states.get(LIGHT).state != STATE_UNAVAILABLE
 
 
 async def test_light_unavailable_when_the_link_never_comes_up(hass: HomeAssistant, setup_lamp):
     assert hass.states.get(LIGHT).state != STATE_UNAVAILABLE
-    _advance(hass, light_module.AVAILABILITY_GRACE + 1)
+    _advance(hass, AVAILABILITY_GRACE + 1)
     await hass.async_block_till_done()
     assert hass.states.get(LIGHT).state == STATE_UNAVAILABLE
 
@@ -174,6 +176,28 @@ async def test_status_reply_updates_power_and_battery(hass: HomeAssistant, setup
     assert hass.states.get("sensor.desk_lamp_battery").state == "80"
     assert hass.states.get("binary_sensor.desk_lamp_charging").state == STATE_OFF
     assert hass.states.get("binary_sensor.desk_lamp_plugged_in").state == STATE_OFF
+
+
+async def test_charging_sensors_need_the_link_but_the_battery_level_stays(
+    hass: HomeAssistant, setup_lamp
+):
+    entry, _send, _stop = setup_lamp
+    device = entry.runtime_data
+    device.handle_state(True)
+    _reply(entry, 0x01, bytes([0x01, 0x00, 0xD4]))  # on, charging
+    device.handle_state(False)
+    await hass.async_block_till_done()
+    sensors = ("binary_sensor.desk_lamp_charging", "binary_sensor.desk_lamp_plugged_in")
+    assert [hass.states.get(sensor).state for sensor in sensors] == [STATE_ON, STATE_ON]
+
+    _advance(hass, AVAILABILITY_GRACE + 1)
+    await hass.async_block_till_done()
+    assert [hass.states.get(sensor).state for sensor in sensors] == [STATE_UNAVAILABLE] * 2
+    assert hass.states.get("sensor.desk_lamp_battery").state == "84"
+
+    device.handle_state(True)
+    await hass.async_block_till_done()
+    assert [hass.states.get(sensor).state for sensor in sensors] == [STATE_ON, STATE_ON]
 
 
 async def test_firmware_goes_to_the_device(
@@ -287,6 +311,103 @@ async def test_failed_send_raises_and_restores_reported_state(hass: HomeAssistan
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call("light", "turn_on", {ATTR_ENTITY_ID: LIGHT}, blocking=True)
     assert hass.states.get(LIGHT).state == STATE_OFF
+
+
+async def test_delayed_command_is_published_with_the_commanded_state(
+    hass: HomeAssistant, setup_lamp
+):
+    """The link comes back during the send, after the hold-off, with the old state reported."""
+    entry, send, _stop = setup_lamp
+    _reply(entry, 0x01, bytes([0x00, 0x00, 0x5C]))
+    await hass.async_block_till_done()
+
+    async def _reconnect(_frames):
+        entry.runtime_data.handle_state(True)
+        assert hass.states.get(LIGHT).state == STATE_OFF
+
+    send.side_effect = _reconnect
+    with patch.object(light_module, "POWER_SYNC_HOLDOFF", 0):
+        await hass.services.async_call(
+            "light", "turn_on", {ATTR_ENTITY_ID: LIGHT, ATTR_BRIGHTNESS: 204}, blocking=True
+        )
+    state = hass.states.get(LIGHT)
+    assert state.state == STATE_ON
+    assert state.attributes[ATTR_BRIGHTNESS] == 204
+
+
+async def test_next_command_sees_the_commanded_state_during_a_send(hass: HomeAssistant, setup_lamp):
+    """brightness_step and toggle start from the entity's state, also while a send still runs."""
+    entry, send, _stop = setup_lamp
+    _reply(entry, 0x01, bytes([0x01, 0x00, 0x5C]))
+    await hass.services.async_call(
+        "light", "turn_on", {ATTR_ENTITY_ID: LIGHT, ATTR_BRIGHTNESS: 100}, blocking=True
+    )
+    release = asyncio.Event()
+
+    async def _slow(_frames):
+        await release.wait()
+
+    send.side_effect = _slow
+    steps = [
+        hass.async_create_task(
+            hass.services.async_call(
+                "light", "turn_on", {ATTR_ENTITY_ID: LIGHT, "brightness_step": 20}, blocking=True
+            )
+        )
+        for _ in range(2)
+    ]
+    for _ in range(10):
+        await asyncio.sleep(0)
+    release.set()
+    await asyncio.gather(*steps)
+    assert hass.states.get(LIGHT).attributes[ATTR_BRIGHTNESS] == 140
+
+
+@pytest.mark.parametrize(("connected", "brightness"), [(True, 200), (False, 50)])
+async def test_cancelled_command(hass: HomeAssistant, setup_lamp, connected, brightness):
+    """Sent with the link up, not sent while waiting for a reconnect; power reports still count."""
+    entry, send, _stop = setup_lamp
+    device = entry.runtime_data
+    device.handle_state(True)
+    _reply(entry, 0x01, bytes([0x01, 0x00, 0x5C]))
+    await hass.services.async_call(
+        "light", "turn_on", {ATTR_ENTITY_ID: LIGHT, ATTR_BRIGHTNESS: 50}, blocking=True
+    )
+    device.handle_state(connected)
+    send.side_effect = asyncio.CancelledError
+    light = hass.data["entity_components"]["light"].get_entity(LIGHT)
+    with pytest.raises(asyncio.CancelledError):
+        await light.async_turn_on(brightness=200)
+    assert hass.states.get(LIGHT).attributes[ATTR_BRIGHTNESS] == brightness
+
+    with patch.object(light_module, "POWER_SYNC_HOLDOFF", 0):
+        _reply(entry, 0x01, bytes([0x00, 0x00, 0x5C]))  # the lamp says it is off
+        await hass.async_block_till_done()
+    assert hass.states.get(LIGHT).state == STATE_OFF
+
+
+async def test_failed_send_keeps_brightness_and_colour(hass: HomeAssistant, setup_lamp):
+    entry, send, _stop = setup_lamp
+    _reply(entry, 0x01, bytes([0x01, 0x00, 0x5C]))
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {ATTR_ENTITY_ID: LIGHT, ATTR_BRIGHTNESS: 128, ATTR_RGB_COLOR: (255, 140, 0)},
+        blocking=True,
+    )
+    send.side_effect = ConnectionError("no link")
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            "light",
+            "turn_on",
+            {ATTR_ENTITY_ID: LIGHT, ATTR_BRIGHTNESS: 204, ATTR_COLOR_TEMP_KELVIN: 2700},
+            blocking=True,
+        )
+    state = hass.states.get(LIGHT)
+    assert state.state == STATE_ON
+    assert state.attributes[ATTR_BRIGHTNESS] == 128
+    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.RGB
+    assert state.attributes[ATTR_RGB_COLOR] == (255, 140, 0)
 
 
 async def test_diagnostics_redacts_the_address(hass: HomeAssistant, setup_lamp):

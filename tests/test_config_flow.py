@@ -67,7 +67,7 @@ async def test_bluetooth_discovery_unsupported_model(hass: HomeAssistant):
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_BLUETOOTH},
-        data=service_info("Govee_H617C_4253", "C4:39:32:33:42:53"),
+        data=service_info("Govee_H617C_AABB", "AA:BB:CC:DD:AA:BB"),
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "not_supported"
@@ -79,7 +79,7 @@ async def test_user_picks_a_discovered_lamp(hass: HomeAssistant):
     infos = [
         service_info(),
         service_info("Govee_H6058_5566", "11:22:33:44:55:66"),  # already configured
-        service_info("Govee_H617C_4253", "C4:39:32:33:42:53"),  # not supported
+        service_info("Govee_H617C_AABB", "AA:BB:CC:DD:AA:BB"),  # not supported
     ]
     with patch(DISCOVERED, return_value=infos):
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
@@ -168,7 +168,7 @@ def _manifest_matchers() -> list[dict]:
         ("Govee_H6058_E5F6", True),  # what the real lamp advertises
         ("ihoment_H6159_1A2B", True),
         ("GBK_H613D_0001", True),
-        ("Govee_H617C_4253", False),
+        ("Govee_H617C_AABB", False),
         ("Govee_H5075_1234", False),  # a thermometer
     ],
 )
