@@ -106,11 +106,6 @@ class GoveeDevice:
             return
         registry = dr.async_get(self._hass)
         identifier = (DOMAIN, self.address)
-        # Since HA 2026.10 a lookup by identifier belongs to one config entry; the old
-        # async_get_device(identifiers=...) is deprecated and stops working in 2027.8.
-        if hasattr(registry, "async_get_device_by_identifier"):
-            device = registry.async_get_device_by_identifier(identifier, self._entry_id)
-        else:
-            device = registry.async_get_device(identifiers={identifier})
+        device = registry.async_get_device_by_identifier(identifier, self._entry_id)
         if device is not None and device.sw_version != self.firmware:
             registry.async_update_device(device.id, sw_version=self.firmware)

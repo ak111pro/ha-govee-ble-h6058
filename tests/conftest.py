@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.govee_ble_h6058.const import CONF_MODEL, DOMAIN
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
@@ -43,12 +43,6 @@ def service_info(
         time=0,
         tx_power=None,
     )
-
-
-@pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(enable_custom_integrations):
-    """Load the integration from custom_components."""
-    return
 
 
 @pytest.fixture(autouse=True)
