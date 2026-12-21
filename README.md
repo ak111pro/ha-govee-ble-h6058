@@ -101,8 +101,9 @@ on the device page and Home Assistant offers to rename the entity ids as well.
 | Charging | binary sensor (diagnostic) | H6058 only. Matches the Govee app's charging icon |
 | Plugged in | binary sensor (diagnostic) | H6058 only. External power connected; plugged in and not charging means full |
 
-Brightness and colour are not read back from the lamp: after a restart, or when they are
-changed with the button or the app, Home Assistant shows the last values it set.
+Brightness and colour are not read back from the lamp: Home Assistant shows the last values it
+set, also when they are changed with the button or the app, and none after a restart until it
+sets them again.
 
 ## Limitations
 
