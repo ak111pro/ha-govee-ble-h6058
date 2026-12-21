@@ -83,7 +83,6 @@ class GoveeBleLink:
                         device,
                         self._name,
                         disconnected_callback=self._handle_disconnect,
-                        ble_device_callback=self._get_device,
                         max_attempts=3,
                     )
                 except asyncio.CancelledError:

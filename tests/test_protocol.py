@@ -153,7 +153,7 @@ def test_decode_firmware():
         ("ihoment_H6159_1A2B", "H6159"),
         ("GBK_H613A_0001", "H613A"),
         ("govee_h613d_0001", "H613D"),
-        ("Govee_H617C_4253", None),
+        ("Govee_H617C_AABB", None),
         ("Govee_H60580_1234", None),
         ("H6058", None),
         (None, None),

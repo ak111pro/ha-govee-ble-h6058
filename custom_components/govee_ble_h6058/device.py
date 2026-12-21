@@ -31,7 +31,7 @@ class GoveeDevice:
         self._listeners: list[Callable[[], None]] = []
         self.link = GoveeBleLink(
             name,
-            # Re-resolved on every connection attempt so the best connectable scanner is used.
+            # Re-resolved in every connection round so the best connectable scanner is used.
             lambda: bluetooth.async_ble_device_from_address(hass, address, connectable=True),
             on_frame=self.handle_frame,
             on_state=self.handle_state,
@@ -50,16 +50,13 @@ class GoveeDevice:
     @property
     def device_info(self) -> DeviceInfo:
         """Shared by all entities so they end up on one device."""
-        info = DeviceInfo(
+        return DeviceInfo(
             identifiers={(DOMAIN, self.address)},
             connections={(CONNECTION_BLUETOOTH, self.address)},
             name=self.name,
             manufacturer="Govee",
             model=self.model.model,
         )
-        if self.firmware:
-            info["sw_version"] = self.firmware
-        return info
 
     @callback
     def async_add_listener(self, update: Callable[[], None]) -> Callable[[], None]:

@@ -5,13 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_RGB_COLOR,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -24,6 +18,12 @@ from .entity import GoveeEntity
 from .protocol import brightness_frame, color_temp_frame, power_frame, rgb_frame
 
 PARALLEL_UPDATES = 0
+
+# Keys of the light.turn_on action data. Home Assistant's ATTR_* constants are deprecated since
+# 2027.1; their replacement LightServiceArgument needs 2026.11.
+ATTR_BRIGHTNESS = "brightness"
+ATTR_COLOR_TEMP_KELVIN = "color_temp_kelvin"
+ATTR_RGB_COLOR = "rgb_color"
 
 # After a command, ignore the lamp's reported power state for this long: a keep-alive reply
 # that was already in flight could still show the old state.
@@ -49,7 +49,6 @@ class GoveeLight(GoveeEntity, LightEntity):
     """
 
     _attr_name = None
-    _attr_translation_key = "lamp"
     _attr_supported_color_modes = {ColorMode.RGB, ColorMode.COLOR_TEMP}
 
     def __init__(self, device: GoveeDevice) -> None:
@@ -57,7 +56,6 @@ class GoveeLight(GoveeEntity, LightEntity):
         self._attr_min_color_temp_kelvin = device.model.min_kelvin
         self._attr_max_color_temp_kelvin = device.model.max_kelvin
         self._attr_color_mode = ColorMode.RGB
-        self._attr_is_on = device.power
         self._last_command = 0.0
         self._holdoff_unsub: CALLBACK_TYPE | None = None
         self._unavailable_unsub: CALLBACK_TYPE | None = None
@@ -65,9 +63,6 @@ class GoveeLight(GoveeEntity, LightEntity):
     async def async_added_to_hass(self) -> None:
         """Follow the lamp's real on/off state (restart, physical button, app)."""
         await super().async_added_to_hass()
-        self._device.sync_device_registry()
-        if self._device.power is not None:
-            self._attr_is_on = self._device.power
         self.async_on_remove(self._cancel_holdoff)
         self.async_on_remove(self._cancel_unavailable_timer)
         # Not connected yet (startup): the grace period starts now.

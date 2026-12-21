@@ -63,6 +63,9 @@
       "connectable": true
     }
   ],
+  "categories": [
+    "lighting.bulbs_lamps"
+  ],
   "codeowners": [
     "@ak111pro"
   ],
@@ -74,9 +77,6 @@
   "integration_type": "device",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/ak111pro/ha-govee-ble-h6058/issues",
-  "loggers": [
-    "custom_components.govee_ble_h6058"
-  ],
   "requirements": [],
   "version": "0.1.1"
 }
