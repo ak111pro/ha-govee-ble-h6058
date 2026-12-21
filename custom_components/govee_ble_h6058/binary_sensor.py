@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import GoveeConfigEntry
-from .entity import GoveeEntity
+from .entity import GoveeLinkEntity
 from .protocol import StatusReading
 
 PARALLEL_UPDATES = 0
@@ -32,7 +32,7 @@ async def async_setup_entry(
         )
 
 
-class _StatusBinarySensor(GoveeEntity, BinarySensorEntity):
+class _StatusBinarySensor(GoveeLinkEntity, BinarySensorEntity):
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def _value(self, status: StatusReading) -> bool:
@@ -45,7 +45,7 @@ class _StatusBinarySensor(GoveeEntity, BinarySensorEntity):
 
     @property
     def available(self) -> bool:
-        return self._device.status is not None
+        return super().available and self._device.status is not None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

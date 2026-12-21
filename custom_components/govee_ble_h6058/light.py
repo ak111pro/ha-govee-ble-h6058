@@ -15,7 +15,7 @@ from homeassistant.helpers.event import async_call_later
 from . import GoveeConfigEntry
 from .const import DOMAIN
 from .device import GoveeDevice
-from .entity import GoveeEntity
+from .entity import GoveeLinkEntity
 from .protocol import brightness_frame, color_temp_frame, power_frame, rgb_frame
 
 PARALLEL_UPDATES = 0
@@ -29,9 +29,6 @@ ATTR_RGB_COLOR = "rgb_color"
 # After a command, ignore the lamp's reported power state for this long: a keep-alive reply
 # that was already in flight could still show the old state.
 POWER_SYNC_HOLDOFF = 3.5
-# The light turns unavailable only after the BLE link has been down this long, so the routine
-# reconnects (lamp idle timeout, proxy hiccups) do not make it flap.
-AVAILABILITY_GRACE = 45.0
 
 
 async def async_setup_entry(
@@ -43,11 +40,8 @@ async def async_setup_entry(
     async_add_entities([GoveeLight(entry.runtime_data)])
 
 
-class GoveeLight(GoveeEntity, LightEntity):
-    """The lamp. State is optimistic and follows the lamp's power reports.
-
-    Available while the BLE link is up, and for AVAILABILITY_GRACE seconds after it drops.
-    """
+class GoveeLight(GoveeLinkEntity, LightEntity):
+    """The lamp. State is optimistic and follows the lamp's power reports."""
 
     _attr_name = None
     _attr_supported_color_modes = {ColorMode.RGB, ColorMode.COLOR_TEMP}
@@ -67,15 +61,11 @@ class GoveeLight(GoveeEntity, LightEntity):
             "_attr_color_temp_kelvin": None,
         }
         self._holdoff_unsub: CALLBACK_TYPE | None = None
-        self._unavailable_unsub: CALLBACK_TYPE | None = None
 
     async def async_added_to_hass(self) -> None:
         """Follow the lamp's real on/off state (restart, physical button, app)."""
         await super().async_added_to_hass()
         self.async_on_remove(self._cancel_holdoff)
-        self.async_on_remove(self._cancel_unavailable_timer)
-        # Not connected yet (startup): the grace period starts now.
-        self._sync_availability()
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on, optionally with brightness, colour or colour temperature."""
@@ -114,34 +104,6 @@ class GoveeLight(GoveeEntity, LightEntity):
             changed = True
         if changed:
             self.async_write_ha_state()
-
-    @callback
-    def _sync_availability(self) -> bool:
-        """Follow the link state; True when availability changed now."""
-        if self._device.connected:
-            self._cancel_unavailable_timer()
-            if not self._attr_available:
-                self._attr_available = True
-                return True
-            return False
-        if self._attr_available and self._unavailable_unsub is None:
-            self._unavailable_unsub = async_call_later(
-                self.hass, AVAILABILITY_GRACE, self._grace_expired
-            )
-        return False
-
-    @callback
-    def _grace_expired(self, _now: Any = None) -> None:
-        self._unavailable_unsub = None
-        if not self._device.connected and self._attr_available:
-            self._attr_available = False
-            self.async_write_ha_state()
-
-    @callback
-    def _cancel_unavailable_timer(self) -> None:
-        if self._unavailable_unsub is not None:
-            self._unavailable_unsub()
-            self._unavailable_unsub = None
 
     @callback
     def _cancel_holdoff(self) -> None:

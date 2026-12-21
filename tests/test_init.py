@@ -16,6 +16,7 @@ from custom_components.govee_ble_h6058 import PLATFORMS
 from custom_components.govee_ble_h6058 import light as light_module
 from custom_components.govee_ble_h6058.const import DOMAIN
 from custom_components.govee_ble_h6058.diagnostics import async_get_config_entry_diagnostics
+from custom_components.govee_ble_h6058.entity import AVAILABILITY_GRACE
 from custom_components.govee_ble_h6058.protocol import (
     brightness_frame,
     color_temp_frame,
@@ -126,7 +127,7 @@ async def test_light_unavailable_once_the_link_stays_down(hass: HomeAssistant, s
     await hass.async_block_till_done()
     assert hass.states.get(LIGHT).state == STATE_ON  # still within the grace period
 
-    _advance(hass, light_module.AVAILABILITY_GRACE + 1)
+    _advance(hass, AVAILABILITY_GRACE + 1)
     await hass.async_block_till_done()
     assert hass.states.get(LIGHT).state == STATE_UNAVAILABLE
 
@@ -141,18 +142,18 @@ async def test_brief_reconnect_does_not_flap(hass: HomeAssistant, setup_lamp):
     device.handle_state(True)
     await hass.async_block_till_done()
     device.handle_state(False)
-    _advance(hass, light_module.AVAILABILITY_GRACE / 2)
+    _advance(hass, AVAILABILITY_GRACE / 2)
     await hass.async_block_till_done()
     device.handle_state(True)
     await hass.async_block_till_done()
-    _advance(hass, light_module.AVAILABILITY_GRACE * 2)
+    _advance(hass, AVAILABILITY_GRACE * 2)
     await hass.async_block_till_done()
     assert hass.states.get(LIGHT).state != STATE_UNAVAILABLE
 
 
 async def test_light_unavailable_when_the_link_never_comes_up(hass: HomeAssistant, setup_lamp):
     assert hass.states.get(LIGHT).state != STATE_UNAVAILABLE
-    _advance(hass, light_module.AVAILABILITY_GRACE + 1)
+    _advance(hass, AVAILABILITY_GRACE + 1)
     await hass.async_block_till_done()
     assert hass.states.get(LIGHT).state == STATE_UNAVAILABLE
 
@@ -175,6 +176,28 @@ async def test_status_reply_updates_power_and_battery(hass: HomeAssistant, setup
     assert hass.states.get("sensor.desk_lamp_battery").state == "80"
     assert hass.states.get("binary_sensor.desk_lamp_charging").state == STATE_OFF
     assert hass.states.get("binary_sensor.desk_lamp_plugged_in").state == STATE_OFF
+
+
+async def test_charging_sensors_need_the_link_but_the_battery_level_stays(
+    hass: HomeAssistant, setup_lamp
+):
+    entry, _send, _stop = setup_lamp
+    device = entry.runtime_data
+    device.handle_state(True)
+    _reply(entry, 0x01, bytes([0x01, 0x00, 0xD4]))  # on, charging
+    device.handle_state(False)
+    await hass.async_block_till_done()
+    sensors = ("binary_sensor.desk_lamp_charging", "binary_sensor.desk_lamp_plugged_in")
+    assert [hass.states.get(sensor).state for sensor in sensors] == [STATE_ON, STATE_ON]
+
+    _advance(hass, AVAILABILITY_GRACE + 1)
+    await hass.async_block_till_done()
+    assert [hass.states.get(sensor).state for sensor in sensors] == [STATE_UNAVAILABLE] * 2
+    assert hass.states.get("sensor.desk_lamp_battery").state == "84"
+
+    device.handle_state(True)
+    await hass.async_block_till_done()
+    assert [hass.states.get(sensor).state for sensor in sensors] == [STATE_ON, STATE_ON]
 
 
 async def test_firmware_goes_to_the_device(
