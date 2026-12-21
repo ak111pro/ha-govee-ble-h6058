@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A command that had to wait for a reconnect no longer shows the light in its old on/off state
+  for a few seconds after it reached the lamp.
+- A failed command no longer leaves the light on a brightness or colour that never reached the
+  lamp.
+- When the lamp drops the connection right after connecting, the pause between attempts now grows
+  from 1 s to 10 s instead of staying at 1 s.
+
 ## 0.1.1 – 2026-12-01
 
 ### Fixed
