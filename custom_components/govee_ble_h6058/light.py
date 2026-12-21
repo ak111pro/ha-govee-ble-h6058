@@ -6,7 +6,7 @@ import asyncio
 import time
 from typing import Any
 
-from homeassistant.components.light import ColorMode, LightEntity
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -19,12 +19,6 @@ from .entity import GoveeLinkEntity
 from .protocol import brightness_frame, color_temp_frame, power_frame, rgb_frame
 
 PARALLEL_UPDATES = 0
-
-# Keys of the light.turn_on action data. Home Assistant's ATTR_* constants are deprecated since
-# 2027.1; their replacement LightServiceArgument needs 2026.11.
-ATTR_BRIGHTNESS = "brightness"
-ATTR_COLOR_TEMP_KELVIN = "color_temp_kelvin"
-ATTR_RGB_COLOR = "rgb_color"
 
 # After a command, ignore the lamp's reported power state for this long: a keep-alive reply
 # that was already in flight could still show the old state.
@@ -71,17 +65,17 @@ class GoveeLight(GoveeLinkEntity, LightEntity):
         """Turn on, optionally with brightness, colour or colour temperature."""
         frames = [power_frame(True)]
         state: dict[str, Any] = {"_attr_is_on": True}
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness = kwargs[ATTR_BRIGHTNESS]
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness = kwargs[LightServiceArgument.BRIGHTNESS]
             frames.append(brightness_frame(brightness, self._device.model.brightness_max))
             state["_attr_brightness"] = brightness
-        if ATTR_RGB_COLOR in kwargs:
-            red, green, blue = kwargs[ATTR_RGB_COLOR]
+        if LightServiceArgument.RGB_COLOR in kwargs:
+            red, green, blue = kwargs[LightServiceArgument.RGB_COLOR]
             frames.append(rgb_frame(red, green, blue))
             state["_attr_color_mode"] = ColorMode.RGB
             state["_attr_rgb_color"] = (red, green, blue)
-        elif ATTR_COLOR_TEMP_KELVIN in kwargs:
-            kelvin = kwargs[ATTR_COLOR_TEMP_KELVIN]
+        elif LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
+            kelvin = kwargs[LightServiceArgument.COLOR_TEMP_KELVIN]
             frames.append(color_temp_frame(kelvin))
             state["_attr_color_mode"] = ColorMode.COLOR_TEMP
             state["_attr_color_temp_kelvin"] = kelvin

@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Requires Home Assistant 2026.12.0 or newer. On an older version, stay on the current release.
 - *Charging* and *Plugged in* now turn unavailable, like the light, when the lamp has been out of
   reach for 45 s, instead of keeping their last value forever. *Battery* keeps the last level.
 
