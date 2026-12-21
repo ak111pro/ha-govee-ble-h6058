@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any
 
@@ -57,6 +58,14 @@ class GoveeLight(GoveeEntity, LightEntity):
         self._attr_max_color_temp_kelvin = device.model.max_kelvin
         self._attr_color_mode = ColorMode.RGB
         self._last_command = 0.0
+        self._pending = 0  # commands being sent
+        # What reached the lamp; shown again when a command fails.
+        self._sent: dict[str, Any] = {
+            "_attr_brightness": None,
+            "_attr_color_mode": ColorMode.RGB,
+            "_attr_rgb_color": None,
+            "_attr_color_temp_kelvin": None,
+        }
         self._holdoff_unsub: CALLBACK_TYPE | None = None
         self._unavailable_unsub: CALLBACK_TYPE | None = None
 
@@ -71,27 +80,26 @@ class GoveeLight(GoveeEntity, LightEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on, optionally with brightness, colour or colour temperature."""
         frames = [power_frame(True)]
+        state: dict[str, Any] = {"_attr_is_on": True}
         if ATTR_BRIGHTNESS in kwargs:
             brightness = kwargs[ATTR_BRIGHTNESS]
             frames.append(brightness_frame(brightness, self._device.model.brightness_max))
-            self._attr_brightness = brightness
+            state["_attr_brightness"] = brightness
         if ATTR_RGB_COLOR in kwargs:
             red, green, blue = kwargs[ATTR_RGB_COLOR]
             frames.append(rgb_frame(red, green, blue))
-            self._attr_color_mode = ColorMode.RGB
-            self._attr_rgb_color = (red, green, blue)
+            state["_attr_color_mode"] = ColorMode.RGB
+            state["_attr_rgb_color"] = (red, green, blue)
         elif ATTR_COLOR_TEMP_KELVIN in kwargs:
             kelvin = kwargs[ATTR_COLOR_TEMP_KELVIN]
             frames.append(color_temp_frame(kelvin))
-            self._attr_color_mode = ColorMode.COLOR_TEMP
-            self._attr_color_temp_kelvin = kelvin
-        self._attr_is_on = True
-        await self._send(frames)
+            state["_attr_color_mode"] = ColorMode.COLOR_TEMP
+            state["_attr_color_temp_kelvin"] = kelvin
+        await self._send(frames, state)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off."""
-        self._attr_is_on = False
-        await self._send([power_frame(False)])
+        await self._send([power_frame(False)], {"_attr_is_on": False})
 
     @callback
     def _handle_device_update(self) -> None:
@@ -146,22 +154,37 @@ class GoveeLight(GoveeEntity, LightEntity):
         self._holdoff_unsub = None
         self._handle_device_update()
 
-    async def _send(self, frames: list[bytes]) -> None:
+    async def _send(self, frames: list[bytes], state: dict[str, Any]) -> None:
         """Send over the persistent link and publish the commanded state."""
         self._last_command = time.monotonic()
+        # Shown to the next command at once: brightness_step and toggle start from it.
+        self._apply(state)
+        self._pending += 1
         try:
             await self._device.link.send(frames)
         except ConnectionError as exc:
-            # The command did not reach the lamp: show what the lamp last reported.
-            if self._device.power is not None:
-                self._attr_is_on = self._device.power
+            self._pending -= 1
+            if not self._pending:
+                self._apply(self._sent)
+                if self._device.power is not None:
+                    self._attr_is_on = self._device.power
             self.async_write_ha_state()
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="send_failed",
                 translation_placeholders={"name": self._device.name, "error": str(exc)},
             ) from exc
+        except asyncio.CancelledError:
+            # E.g. an automation in restart mode: the frames may be out already.
+            self._pending -= 1
+            self._sent.update(state)
+            raise
+        self._pending -= 1
+        self._sent.update(state)
         self._last_command = time.monotonic()
+        # Again: while waiting for a reconnect the lamp's reports still showed the old state.
+        if not self._pending:
+            self._apply(self._sent)
         # No polling: publish the commanded state now, then re-check the lamp's report once the
         # hold-off is over.
         self.async_write_ha_state()
@@ -169,3 +192,8 @@ class GoveeLight(GoveeEntity, LightEntity):
         self._holdoff_unsub = async_call_later(
             self.hass, POWER_SYNC_HOLDOFF + 0.2, self._recheck_power
         )
+
+    @callback
+    def _apply(self, state: dict[str, Any]) -> None:
+        for attr, value in state.items():
+            setattr(self, attr, value)
