@@ -83,11 +83,26 @@ async def test_connects_queries_and_parses_replies(fast_keepalive):
         await asyncio.sleep(0.2)
         writes = clients[0].writes
         assert writes[0] == query_frame(0x06)  # firmware first
+        assert writes[1:4] == [query_frame(0x01), query_frame(0x04), query_frame(0x05, [0x01])]
         assert writes.count(query_frame(0x01)) >= 3  # keep-alive keeps querying
         assert frames[0] == (0x01, bytes([0x01, 0x00, 0x5C]) + bytes(14))
     finally:
         await _stop(link, task, patcher)
     assert states[-1] is False
+
+
+async def test_brightness_and_colour_are_queried_every_third_keep_alive():
+    with patch.object(ble, "KEEPALIVE_INTERVAL", 0.01):
+        link, task, clients, patcher = await _start([], [])
+        try:
+            for _ in range(200):
+                if clients[0].writes.count(query_frame(0x04)) == 3:
+                    break
+                await asyncio.sleep(0.01)
+            commands = [write[1] for write in clients[0].writes]
+            assert commands[4:14] == [0x01, 0x01, 0x01, 0x04, 0x05] * 2
+        finally:
+            await _stop(link, task, patcher)
 
 
 async def test_send_writes_frames(fast_keepalive):

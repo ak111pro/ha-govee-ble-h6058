@@ -6,10 +6,13 @@ import pytest
 
 from custom_components.govee_ble_h6058.const import MODELS, model_from_name
 from custom_components.govee_ble_h6058.protocol import (
+    ColorReading,
     brightness_frame,
     build_frame,
     checksum,
     color_temp_frame,
+    decode_brightness,
+    decode_color,
     decode_firmware,
     decode_status,
     kelvin_to_rgb,
@@ -139,6 +142,28 @@ def test_decode_status_unknown_values():
     status = decode_status(bytes([0x07, 0x00, 0x7F]) + bytes(14))
     assert status.power is None
     assert status.battery is None
+
+
+def test_decode_brightness():
+    assert decode_brightness(bytes.fromhex("32") + bytes(16)) == 50
+    assert decode_brightness(b"") is None
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        # Replies captured from an H6058 (firmware 1.01.11).
+        ("0dffffff0960ffa23c", ColorReading((255, 255, 255), 2400)),
+        ("0dffffff0fa0ffcda6", ColorReading((255, 255, 255), 4000)),
+        ("0dff00000000", ColorReading((255, 0, 0), 0)),
+        # Not a reading: nothing set, another colour mode, too short.
+        ("0d0000000000", None),
+        ("05ff00000000", None),
+        ("0dff00", None),
+    ],
+)
+def test_decode_color(raw, expected):
+    assert decode_color(bytes.fromhex(raw)) == expected
 
 
 def test_decode_firmware():

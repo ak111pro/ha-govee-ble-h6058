@@ -48,9 +48,9 @@ def parse_frame(data: bytes) -> tuple[int, bytes] | None:
     return data[1], bytes(data[2:19])
 
 
-def query_frame(cmd: int) -> bytes:
+def query_frame(cmd: int, payload: Iterable[int] = ()) -> bytes:
     """Read-only query; the lamp answers with a 0xAA frame of the same command."""
-    return build_frame(HEAD_QUERY, cmd)
+    return build_frame(HEAD_QUERY, cmd, payload)
 
 
 def power_frame(on: bool) -> bytes:
@@ -58,14 +58,18 @@ def power_frame(on: bool) -> bytes:
     return build_frame(HEAD_COMMAND, CMD_POWER, [0x01 if on else 0x00])
 
 
-def brightness_frame(brightness: int, brightness_max: int) -> bytes:
+def lamp_brightness(brightness: int, brightness_max: int) -> int:
     """Brightness from Home Assistant's 1-255 scale to the lamp's 1-`brightness_max` scale.
 
-    Never sends 0, so the lowest Home Assistant brightness stays the lamp's lowest step.
+    Never 0, so the lowest Home Assistant brightness stays the lamp's lowest step.
     """
     brightness = max(0, min(255, int(brightness)))
-    value = round(brightness / 255 * brightness_max)
-    return build_frame(HEAD_COMMAND, CMD_BRIGHTNESS, [max(1, min(brightness_max, value))])
+    return max(1, min(brightness_max, round(brightness / 255 * brightness_max)))
+
+
+def brightness_frame(brightness: int, brightness_max: int) -> bytes:
+    """Set the brightness, given on Home Assistant's 1-255 scale."""
+    return build_frame(HEAD_COMMAND, CMD_BRIGHTNESS, [lamp_brightness(brightness, brightness_max)])
 
 
 def rgb_frame(red: int, green: int, blue: int) -> bytes:
@@ -144,6 +148,39 @@ def decode_status(payload: bytes) -> StatusReading:
         charging=bool(status & 0x80),
         plugged=bool(status & 0x04),
     )
+
+
+def decode_brightness(payload: bytes) -> int | None:
+    """Brightness of a 0xAA 0x04 reply, on the lamp's own 0-brightness_max scale.
+
+    Payload byte 0 carries the value (confirmed on real lamps for this model class: 54 %
+    reads back as 0x36, 100 % as 0x64). None when the reply is empty.
+    """
+    return payload[0] if payload else None
+
+
+@dataclass(frozen=True)
+class ColorReading:
+    """Decoded reply to the 0xAA 0x05 query, colour mode 0x0D layout."""
+
+    rgb: tuple[int, int, int]
+    kelvin: int
+
+
+def decode_color(payload: bytes) -> ColorReading | None:
+    """Decode the payload of a 0xAA 0x05 reply.
+
+    Byte 0 must be the 0x0D colour mode, bytes 1-3 carry the RGB colour and bytes 4-5 the
+    colour temperature in Kelvin (big endian) -- the same layout `color_temp_frame()`
+    writes. An all-zero reply (lamp off, or no colour set yet) is not a reading.
+    """
+    if len(payload) < 6 or payload[0] != MODE_RGBWW:
+        return None
+    rgb = (payload[1], payload[2], payload[3])
+    kelvin = (payload[4] << 8) | payload[5]
+    if rgb == (0, 0, 0) and kelvin == 0:
+        return None
+    return ColorReading(rgb=rgb, kelvin=kelvin)
 
 
 def decode_firmware(payload: bytes) -> str | None:

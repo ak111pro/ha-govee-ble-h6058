@@ -16,7 +16,14 @@ from . import GoveeConfigEntry
 from .const import DOMAIN
 from .device import GoveeDevice
 from .entity import GoveeLinkEntity
-from .protocol import brightness_frame, color_temp_frame, power_frame, rgb_frame
+from .protocol import (
+    ColorReading,
+    brightness_frame,
+    color_temp_frame,
+    lamp_brightness,
+    power_frame,
+    rgb_frame,
+)
 
 PARALLEL_UPDATES = 0
 
@@ -44,10 +51,12 @@ class GoveeLight(GoveeLinkEntity, LightEntity):
         super().__init__(device)
         self._attr_min_color_temp_kelvin = device.model.min_kelvin
         self._attr_max_color_temp_kelvin = device.model.max_kelvin
+        # Required from the first state write, before any colour reply arrives; the first
+        # 0xAA 0x05 reading corrects it.
         self._attr_color_mode = ColorMode.RGB
         self._last_command = 0.0
         self._pending = 0  # commands being sent
-        # What reached the lamp; shown again when a command fails.
+        # What reached the lamp or was read from it; shown again when a command fails.
         self._sent: dict[str, Any] = {
             "_attr_is_on": None,
             "_attr_brightness": None,
@@ -61,6 +70,7 @@ class GoveeLight(GoveeLinkEntity, LightEntity):
         """Follow the lamp's real on/off state (restart, physical button, app)."""
         await super().async_added_to_hass()
         self.async_on_remove(self._cancel_holdoff)
+        self._device.on_reading = self._handle_reading
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on, optionally with brightness, colour or colour temperature."""
@@ -98,6 +108,42 @@ class GoveeLight(GoveeLinkEntity, LightEntity):
             self._attr_is_on = power
             changed = True
         if changed:
+            self.async_write_ha_state()
+
+    @callback
+    def _handle_reading(self, reading: int | ColorReading) -> None:
+        """Follow a brightness or colour set at the lamp or in the app.
+
+        Around a command, or while the lamp is off, the reading may not be the current value. It
+        is skipped then: the next one follows within seconds.
+        """
+        if (
+            self._pending
+            or not self._device.power
+            or time.monotonic() - self._last_command < POWER_SYNC_HOLDOFF
+        ):
+            return
+        state: dict[str, Any]
+        if isinstance(reading, int):
+            maximum = self._device.model.brightness_max
+            if not 0 < reading <= maximum:
+                return
+            # Compared on the lamp's coarser scale, so a commanded value stays exactly as set.
+            current = self._attr_brightness
+            if current is not None and lamp_brightness(current, maximum) == reading:
+                return
+            state = {"_attr_brightness": round(reading / maximum * 255)}
+        elif reading.kelvin and reading.rgb == (0xFF, 0xFF, 0xFF):
+            # What color_temp_frame() writes; rgb_frame() leaves the Kelvin bytes at 0.
+            state = {
+                "_attr_color_mode": ColorMode.COLOR_TEMP,
+                "_attr_color_temp_kelvin": reading.kelvin,
+            }
+        else:
+            state = {"_attr_color_mode": ColorMode.RGB, "_attr_rgb_color": reading.rgb}
+        if any(getattr(self, attr) != value for attr, value in state.items()):
+            self._sent.update(state)
+            self._apply(state)
             self.async_write_ha_state()
 
     @callback

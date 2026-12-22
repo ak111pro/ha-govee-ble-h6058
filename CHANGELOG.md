@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- Brightness and colour are read back from the lamp, so they are right after a restart and follow
+  the lamp's own button (#3, by @henniiiing).
+
 ### Changed
 
 - Requires Home Assistant 2026.12.0 or newer. On an older version, stay on the current release.

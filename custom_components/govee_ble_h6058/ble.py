@@ -18,7 +18,14 @@ import time
 from bleak.backends.device import BLEDevice
 from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
 
-from .protocol import CMD_FIRMWARE, CMD_POWER, parse_frame, query_frame
+from .protocol import (
+    CMD_BRIGHTNESS,
+    CMD_COLOR,
+    CMD_FIRMWARE,
+    CMD_POWER,
+    parse_frame,
+    query_frame,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,6 +41,9 @@ CONNECT_WAIT = 25.0
 RECONNECT_DELAYS = (1, 3, 5, 10, 20, 30, 60)
 # A session shorter than this counts as a failed attempt (avoids a tight connect/drop loop).
 MIN_STABLE_SESSION = 3.0
+# Every Nth keep-alive tick, the brightness and colour queries go out as well, so the entities
+# can follow changes made with the lamp's own button (~N * KEEPALIVE_INTERVAL refresh).
+EXTRA_QUERY_EVERY = 3
 
 
 class GoveeBleLink:
@@ -177,10 +187,15 @@ class GoveeBleLink:
         try:
             await self._write_query(client, CMD_FIRMWARE)
             await self._write_query(client, CMD_POWER)
+            await self._query_light(client)
+            ticks = 0
             while not self._stopping and not self._drop.is_set() and client.is_connected:
                 due = self._last_tx + KEEPALIVE_INTERVAL - time.monotonic()
                 if due <= 0:
                     await self._write_query(client, CMD_POWER)
+                    ticks += 1
+                    if ticks % EXTRA_QUERY_EVERY == 0:
+                        await self._query_light(client)
                     continue
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(self._drop.wait(), due)
@@ -196,9 +211,16 @@ class GoveeBleLink:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(client.disconnect(), 5)
 
-    async def _write_query(self, client: BleakClientWithServiceCache, cmd: int) -> None:
+    async def _query_light(self, client: BleakClientWithServiceCache) -> None:
+        """Ask for brightness and colour; the lamp answers with 0xAA 0x04 / 0xAA 0x05 frames."""
+        await self._write_query(client, CMD_BRIGHTNESS)
+        await self._write_query(client, CMD_COLOR, [0x01])
+
+    async def _write_query(
+        self, client: BleakClientWithServiceCache, cmd: int, payload: Iterable[int] = ()
+    ) -> None:
         async with self._write_lock:
-            await client.write_gatt_char(UUID_WRITE, query_frame(cmd), False)
+            await client.write_gatt_char(UUID_WRITE, query_frame(cmd, payload), False)
             self._last_tx = time.monotonic()
 
     async def _backoff(self, failures: int) -> None:

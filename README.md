@@ -104,9 +104,10 @@ on the device page and Home Assistant offers to rename the entity ids as well.
 The light, *Charging* and *Plugged in* turn unavailable when the lamp has been out of reach for
 45 seconds. *Battery* keeps the last level, so you can still see it when the lamp has run empty.
 
-Brightness and colour are not read back from the lamp: Home Assistant shows the last values it
-set, also when they are changed with the button or the app, and none after a restart until it
-sets them again.
+Brightness and colour are read back from the lamp while it is on, right after connecting and then
+about every 9 seconds. So they are also right after a restart, or when they were changed with the
+lamp's button. Tested on the H6058 only; a lamp that does not answer these queries keeps showing
+the last values Home Assistant set.
 
 ## Limitations
 

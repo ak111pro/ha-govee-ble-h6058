@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import logging
 
 from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant, callback
@@ -11,7 +12,20 @@ from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceIn
 
 from .ble import GoveeBleLink
 from .const import DOMAIN, ModelInfo
-from .protocol import CMD_FIRMWARE, CMD_POWER, StatusReading, decode_firmware, decode_status
+from .protocol import (
+    CMD_BRIGHTNESS,
+    CMD_COLOR,
+    CMD_FIRMWARE,
+    CMD_POWER,
+    ColorReading,
+    StatusReading,
+    decode_brightness,
+    decode_color,
+    decode_firmware,
+    decode_status,
+)
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class GoveeDevice:
@@ -28,6 +42,9 @@ class GoveeDevice:
         self.connected = False
         self.firmware: str | None = None
         self.status: StatusReading | None = None
+        # Gets every brightness (0-brightness_max) and colour the lamp reports. Not stored: an old
+        # reading must not come back after a newer command.
+        self.on_reading: Callable[[int | ColorReading], None] | None = None
         self._listeners: list[Callable[[], None]] = []
         self.link = GoveeBleLink(
             name,
@@ -84,12 +101,18 @@ class GoveeDevice:
     @callback
     def handle_frame(self, cmd: int, payload: bytes) -> None:
         """Called for every valid 0xAA reply from the lamp."""
+        _LOGGER.debug("%s: reply 0x%02x %s", self.name, cmd, bytes(payload).hex(" "))
         changed = False
         if cmd == CMD_POWER:
             status = decode_status(payload)
             if status != self.status:
                 self.status = status
                 changed = True
+        elif cmd in (CMD_BRIGHTNESS, CMD_COLOR):
+            decode = decode_brightness if cmd == CMD_BRIGHTNESS else decode_color
+            reading = decode(payload)
+            if reading is not None and self.on_reading is not None:
+                self.on_reading(reading)
         elif cmd == CMD_FIRMWARE:
             firmware = decode_firmware(payload)
             if firmware and firmware != self.firmware:

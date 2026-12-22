@@ -410,6 +410,83 @@ async def test_failed_send_keeps_brightness_and_colour(hass: HomeAssistant, setu
     assert state.attributes[ATTR_RGB_COLOR] == (255, 140, 0)
 
 
+RED = bytes.fromhex("0dff00000000")
+WHITE_4000K = bytes.fromhex("0dffffff0fa0ffcda6")
+
+
+async def test_brightness_and_colour_are_read_back(hass: HomeAssistant, setup_lamp):
+    entry, _send, _stop = setup_lamp
+    _reply(entry, 0x01, bytes([0x01, 0x00, 0x5C]))
+    _reply(entry, 0x04, bytes([0x32]))
+    _reply(entry, 0x05, RED)
+    state = hass.states.get(LIGHT)
+    assert state.attributes[ATTR_BRIGHTNESS] == 128
+    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.RGB
+    assert state.attributes[ATTR_RGB_COLOR] == (255, 0, 0)
+
+    _reply(entry, 0x05, WHITE_4000K)
+    state = hass.states.get(LIGHT)
+    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 4000
+
+
+async def test_readings_do_not_count_while_the_lamp_is_off(hass: HomeAssistant, setup_lamp):
+    entry, _send, _stop = setup_lamp
+    _reply(entry, 0x01, bytes([0x01, 0x00, 0x5C]))
+    _reply(entry, 0x04, bytes([0x32]))
+    _reply(entry, 0x04, bytes([0x00]))  # 0 is never a brightness
+    assert hass.states.get(LIGHT).attributes[ATTR_BRIGHTNESS] == 128
+
+    _reply(entry, 0x01, bytes([0x00, 0x00, 0x5C]))
+    _reply(entry, 0x04, bytes([0x10]))
+    _reply(entry, 0x01, bytes([0x01, 0x00, 0x5C]))
+    assert hass.states.get(LIGHT).attributes[ATTR_BRIGHTNESS] == 128
+
+
+async def test_old_reading_does_not_undo_a_command(hass: HomeAssistant, setup_lamp):
+    entry, send, _stop = setup_lamp
+    _reply(entry, 0x01, bytes([0x01, 0x00, 0x5C]))
+    _reply(entry, 0x04, bytes([0x32]))
+    _reply(entry, 0x05, RED)
+
+    async def _reply_during_send(_frames):
+        with patch.object(light_module, "POWER_SYNC_HOLDOFF", 0):
+            _reply(entry, 0x04, bytes([0x32]))
+
+    send.side_effect = _reply_during_send
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {ATTR_ENTITY_ID: LIGHT, ATTR_BRIGHTNESS: 201, ATTR_COLOR_TEMP_KELVIN: 4000},
+        blocking=True,
+    )
+    _reply(entry, 0x04, bytes([0x32]))  # already on its way when the command was sent
+    _reply(entry, 0x05, RED)
+    _advance(hass, light_module.POWER_SYNC_HOLDOFF + 1)  # the re-check must not bring them back
+    await hass.async_block_till_done()
+    state = hass.states.get(LIGHT)
+    assert state.attributes[ATTR_BRIGHTNESS] == 201
+    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 4000
+
+    with patch.object(light_module, "POWER_SYNC_HOLDOFF", 0):
+        _reply(entry, 0x04, bytes([0x4F]))  # 201 on the lamp's 0-100 scale: stays as commanded
+        assert hass.states.get(LIGHT).attributes[ATTR_BRIGHTNESS] == 201
+        _reply(entry, 0x04, bytes([0x10]))  # dimmed with the lamp's button
+        assert hass.states.get(LIGHT).attributes[ATTR_BRIGHTNESS] == 41
+
+
+async def test_failed_command_goes_back_to_what_was_read(hass: HomeAssistant, setup_lamp):
+    entry, send, _stop = setup_lamp
+    _reply(entry, 0x01, bytes([0x01, 0x00, 0x5C]))
+    _reply(entry, 0x04, bytes([0x32]))
+    send.side_effect = ConnectionError("no link")
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            "light", "turn_on", {ATTR_ENTITY_ID: LIGHT, ATTR_BRIGHTNESS: 204}, blocking=True
+        )
+    assert hass.states.get(LIGHT).attributes[ATTR_BRIGHTNESS] == 128
+
+
 async def test_diagnostics_redacts_the_address(hass: HomeAssistant, setup_lamp):
     entry, _send, _stop = setup_lamp
     _reply(entry, 0x01, bytes([0x01, 0x00, 0x5C]))
