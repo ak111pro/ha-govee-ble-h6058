@@ -27,12 +27,7 @@ async def async_setup_entry(
 
 
 class GoveeBatterySensor(GoveeEntity, SensorEntity):
-    """Rough battery level: low 7 bits of the status byte of the lamp's status reply.
-
-    The Govee app shows no percentage, only a coarse icon. The value plateaus around 84 while
-    charging and reads 92 when full on the charger; use the charging and plugged-in sensors to
-    know when to ignore it.
-    """
+    """Battery level in steps of 20 %: the lamp reports only six levels, no percentage."""
 
     _attr_translation_key = "battery"
     _attr_device_class = SensorDeviceClass.BATTERY

@@ -9,7 +9,12 @@ from bleak.backends.device import BLEDevice
 import pytest
 
 from custom_components.govee_ble_h6058 import ble
-from custom_components.govee_ble_h6058.protocol import build_frame, power_frame, query_frame
+from custom_components.govee_ble_h6058.protocol import (
+    build_frame,
+    power_frame,
+    query_frame,
+    scene_frames,
+)
 
 
 class FakeClient:
@@ -44,7 +49,7 @@ def fast_keepalive():
         yield
 
 
-async def _start(frames, states):
+async def _start(frames, states, **kwargs):
     clients: list[FakeClient] = []
 
     async def fake_establish(_cls, _device, _name, disconnected_callback, **_kwargs):
@@ -57,6 +62,7 @@ async def _start(frames, states):
         lambda: BLEDevice("A1:B2:C3:D4:E5:F6", "Govee_H6058_E5F6", None),
         on_frame=lambda cmd, payload: frames.append((cmd, payload)),
         on_state=states.append,
+        **kwargs,
     )
     patcher = patch.object(ble, "establish_connection", fake_establish)
     patcher.start()
@@ -84,6 +90,7 @@ async def test_connects_queries_and_parses_replies(fast_keepalive):
         writes = clients[0].writes
         assert writes[0] == query_frame(0x06)  # firmware first
         assert writes[1:4] == [query_frame(0x01), query_frame(0x04), query_frame(0x05, [0x01])]
+        assert writes[4] == query_frame(0x07, [0x03])  # hardware version
         assert writes.count(query_frame(0x01)) >= 3  # keep-alive keeps querying
         assert frames[0] == (0x01, bytes([0x01, 0x00, 0x5C]) + bytes(14))
     finally:
@@ -100,7 +107,7 @@ async def test_brightness_and_colour_are_queried_every_third_keep_alive():
                     break
                 await asyncio.sleep(0.01)
             commands = [write[1] for write in clients[0].writes]
-            assert commands[4:14] == [0x01, 0x01, 0x01, 0x04, 0x05] * 2
+            assert commands[5:15] == [0x01, 0x01, 0x01, 0x04, 0x05] * 2
         finally:
             await _stop(link, task, patcher)
 
@@ -168,3 +175,61 @@ async def test_send_fails_when_the_lamp_stays_unreachable():
     link = ble.GoveeBleLink("Test lamp", lambda: None)
     with patch.object(ble, "CONNECT_WAIT", 0.05), pytest.raises(ConnectionError):
         await link.send([power_frame(True)])
+
+
+@pytest.mark.parametrize("confirms", [True, False])
+async def test_scene_is_only_selected_after_the_lamp_confirmed_the_upload(
+    fast_keepalive, confirms: bool
+):
+    link, task, clients, patcher = await _start([], [])
+    try:
+        client = clients[0]
+        upload_1, upload_2, select = scene_frames(1133, bytes(20))
+        write = client.write_gatt_char
+
+        async def answer(uuid, data, response):
+            await write(uuid, data, response)
+            if confirms and bytes(data) == upload_2:
+                client._notify(None, bytearray(build_frame(0xA3, 0x01)))
+
+        client.write_gatt_char = answer
+        with patch.object(ble, "UPLOAD_ACK_WAIT", 0.05):
+            if confirms:
+                await link.send([upload_1, upload_2, select], gap=0)
+            else:
+                with pytest.raises(ConnectionError):
+                    await link.send([upload_1, upload_2, select], gap=0)
+        assert client.writes.count(upload_1) == 1  # not sent again
+        assert (select in client.writes) is confirms
+        assert link.connected
+    finally:
+        await _stop(link, task, patcher)
+
+
+async def test_clock_is_set_on_connect_and_again_later(fast_keepalive):
+    count = 0
+
+    def clock() -> bytes:
+        nonlocal count
+        count += 1
+        return build_frame(0x33, 0x09, [count])
+
+    with patch.object(ble, "CLOCK_SYNC_INTERVAL", 0.2):
+        link, task, clients, patcher = await _start([], [], clock=clock)
+        try:
+            await asyncio.sleep(0.1)
+            assert clients[0].writes.count(build_frame(0x33, 0x09, [1])) == 1
+            assert count == 1
+            await asyncio.sleep(0.25)
+            assert build_frame(0x33, 0x09, [2]) in clients[0].writes  # built anew
+        finally:
+            await _stop(link, task, patcher)
+
+
+async def test_no_clock_for_models_without_timers(fast_keepalive):
+    link, task, clients, patcher = await _start([], [])
+    try:
+        await asyncio.sleep(0.1)
+        assert all(write[:2] != b"\x33\x09" for write in clients[0].writes)
+    finally:
+        await _stop(link, task, patcher)

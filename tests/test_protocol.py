@@ -2,25 +2,41 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from custom_components.govee_ble_h6058.const import MODELS, model_from_name
 from custom_components.govee_ble_h6058.protocol import (
     ColorReading,
+    MusicReading,
+    SceneReading,
+    SleepTimer,
+    WakeUpTimer,
+    battery_saver_frame,
     brightness_frame,
     build_frame,
     checksum,
+    clock_frame,
     color_temp_frame,
     decode_brightness,
     decode_color,
     decode_firmware,
+    decode_hardware,
+    decode_music,
+    decode_scene,
+    decode_sleep,
     decode_status,
+    decode_wake_up,
     kelvin_to_rgb,
+    music_frame,
     parse_frame,
     power_frame,
     query_frame,
     rgb_frame,
+    scene_frames,
 )
+from custom_components.govee_ble_h6058.scenes import SCENES
 
 
 def test_frame_is_20_bytes_with_xor_checksum():
@@ -122,11 +138,15 @@ def test_parse_rejects_bad_frames():
 @pytest.mark.parametrize(
     ("raw", "power", "battery", "charging", "plugged", "state"),
     [
-        # All seven readings taken on a real H6058.
-        ("00005c", False, 92, False, True, "full"),
-        ("010050", True, 80, False, False, "unplugged"),
-        ("0100d4", True, 84, True, True, "charging"),
-        ("010040", True, 64, False, False, "unplugged"),
+        # Readings taken on a real H6058.
+        ("00005c", False, 100, False, True, "full"),
+        ("010050", True, 100, False, False, "unplugged"),
+        ("0100d4", True, 100, True, True, "charging"),
+        ("010040", True, 80, False, False, "unplugged"),
+        # Another H6058, charging from nearly empty.
+        ("000084", False, 0, True, True, "charging"),
+        ("000094", False, 20, True, True, "charging"),
+        ("0000a4", False, 40, True, True, "charging"),
     ],
 )
 def test_decode_status(raw, power, battery, charging, plugged, state):
@@ -136,6 +156,19 @@ def test_decode_status(raw, power, battery, charging, plugged, state):
     assert status.charging is charging
     assert status.plugged is plugged
     assert status.charge_state == state
+
+
+def test_battery_saver_frames_match_the_app():
+    """Captured from the Govee app on an H6058 (firmware 1.01.11)."""
+    assert battery_saver_frame(True) == bytes.fromhex("331601" + "00" * 16 + "24")
+    assert battery_saver_frame(False) == bytes.fromhex("331600" + "00" * 16 + "25")
+
+
+@pytest.mark.parametrize(
+    ("raw", "saver"), [("00009401", True), ("00009400", False), ("00009407", None)]
+)
+def test_decode_battery_saver(raw, saver):
+    assert decode_status(bytes.fromhex(raw) + bytes(13)).battery_saver is saver
 
 
 def test_decode_status_unknown_values():
@@ -164,6 +197,98 @@ def test_decode_brightness():
 )
 def test_decode_color(raw, expected):
     assert decode_color(bytes.fromhex(raw)) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        # Recorded from the Govee app with an H6058 (firmware 1.01.11).
+        (
+            "Aurora",
+            [
+                "a3000102018301ffecff28000432ff3200ffff1c",
+                "a3ff0064ff9696ff000000000000000000000038",
+                "3305046d0400000000000000000000000000005b",
+            ],
+        ),
+        (  # fits in one frame, but the app sends two
+            "Reading",
+            [
+                "a3000102018301ff00ff000001ff96640000002f",
+                "a3ff00000000000000000000000000000000005c",
+                "3305045e04000000000000000000000000000068",
+            ],
+        ),
+    ],
+)
+def test_scene_frames(name, expected):
+    scene = SCENES["H6058"][name]
+    assert [frame.hex() for frame in scene_frames(scene.code, scene.params)] == expected
+
+
+def test_long_scene_frames():
+    """First, second and last upload frame of the app's Fireworks scene."""
+    scene = SCENES["H6058"]["Fireworks"]
+    frames = [frame.hex() for frame in scene_frames(scene.code, scene.params)]
+    assert len(frames) == 12
+    assert frames[0] == "a300010b019512fff0006400ffffff0000ffffbb"
+    assert frames[1] == "a301960200ffffff0000fff7ff0100ffffff00c0"
+    assert frames[10] == "a3ff8b00ff0000ffff1e02008b00ff0000000040"
+    assert frames[11] == "3305045d0400000000000000000000000000006b"
+
+
+def test_music_frames():
+    assert music_frame(99, soft=True).hex() == "33050f046301000000000000000000000000005f"
+    assert music_frame(99, soft=False).hex() == "33050f046300000000000000000000000000005e"
+    assert music_frame(10, soft=False).hex() == "33050f040a000000000000000000000000000037"
+    assert music_frame(150, soft=False) == music_frame(99, soft=False)
+    assert decode_music(music_frame(58, soft=True)[2:19]) == MusicReading(58, True)
+    assert decode_music(bytes.fromhex("0dffffff0960")) is None
+
+
+def test_sleep_timer():
+    timer = SleepTimer(on=True, brightness=100, minutes=130)
+    assert timer.frame().hex() == "3311016482820000000000000000000000000047"
+    assert decode_sleep(timer.frame()[2:19]) == timer
+    assert decode_sleep(bytes.fromhex("001e0f0f")) == SleepTimer(False, 30, 15)
+
+
+def test_wake_up_timer():
+    timer = WakeUpTimer(on=True, brightness=100, hour=19, minute=5, repeat=0x80, fade=12)
+    assert timer.frame().hex() == "331201641305800c0000000000000000000000de"
+    assert decode_wake_up(timer.frame()[2:19]) == timer
+    # Never used: 0xFF as the state.
+    unused = decode_wake_up(bytes.fromhex("ff640000800a"))
+    assert unused == WakeUpTimer(False, 100, 0, 0, 0x80, 10)
+    assert decode_wake_up(bytes.fromhex("ff64ffff800a")) is None
+
+
+def test_clock_frame():
+    now = datetime(2026, 12, 31, 0, 22, 16, tzinfo=timezone(timedelta(hours=-6)))
+    assert clock_frame(now).hex() == "33090016100401fa001f0cea0798f4356b00000f"
+
+
+def test_every_scene_is_unique_and_can_be_sent():
+    scenes = SCENES["H6058"]
+    assert len(scenes) == len({scene.code for scene in scenes.values()}) == 46
+    for scene in scenes.values():
+        *upload, select = scene_frames(scene.code, scene.params)
+        data = b"".join(frame[2:19] for frame in upload)
+        assert data[:3] == bytes([0x01, len(upload), 0x01])
+        assert len(upload) >= 2
+        assert data[3:].startswith(scene.params) and not any(data[3 + len(scene.params) :])
+        assert upload[-1][1] == 0xFF
+        assert decode_scene(select[2:19]) == SceneReading(scene.code)
+
+
+def test_decode_scene_ignores_other_modes():
+    assert decode_scene(bytes.fromhex("0dffffff0960")) is None
+    assert decode_scene(b"\x04") is None
+
+
+def test_decode_hardware():
+    assert decode_hardware(b"\x033.02.02" + bytes(9)) == "3.02.02"
+    assert decode_hardware(b"\x063.02.02" + bytes(9)) is None
 
 
 def test_decode_firmware():

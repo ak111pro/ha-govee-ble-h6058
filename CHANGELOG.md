@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- H6058 only: **Battery saver** switch for the battery saver mode of the Govee app. It shows the
+  setting the lamp reports, so it also follows a change made in the app.
+- H6058 only: the 46 **scenes** of the Govee app as light effects. The effect *off* goes back to the
+  colour from before the scene.
+- H6058 only: **music mode** (soft and dynamic) as light effects, with a **Music sensitivity**
+  setting.
+- H6058 only: **sleep timer** and **wake-up timer** with their settings. The lamp's clock follows Home
+  Assistant's time: it is set on every connection and then hourly.
+- **Hardware version** on the device page.
+
+### Fixed
+
+- **Battery** showed the raw status bits as a percentage, for example 4 % and 20 % on neighbouring
+  levels and 92 % when full. It now shows the level the lamp reports, in steps of 20 %: a full
+  battery reads 100 %.
+
 ## 0.2.0 – 2026-12-22
 
 ### Added

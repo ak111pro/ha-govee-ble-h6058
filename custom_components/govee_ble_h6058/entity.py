@@ -5,9 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.core import CALLBACK_TYPE, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.event import async_call_later
 
+from .const import DOMAIN
 from .device import GoveeDevice
 
 # Entities turn unavailable only after the BLE link has been down this long, so the routine
@@ -46,6 +48,17 @@ class GoveeLinkEntity(GoveeEntity):
         self.async_on_remove(self._cancel_unavailable_timer)
         # Not connected yet (startup): the grace period starts now.
         self._sync_availability()
+
+    async def _send_frames(self, *frames: bytes) -> None:
+        """Send to the lamp; a query as the last frame brings the new value at once."""
+        try:
+            await self._device.link.send(frames)
+        except ConnectionError as exc:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="send_failed",
+                translation_placeholders={"name": self._device.name, "error": str(exc)},
+            ) from exc
 
     def _handle_device_update(self) -> None:
         self._sync_availability()

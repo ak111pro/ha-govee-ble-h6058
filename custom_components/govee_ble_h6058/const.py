@@ -23,6 +23,8 @@ class ModelInfo:
     max_kelvin: int = 6500
     # The lamp has a battery and reports it in the third byte of the 0xAA 0x01 reply.
     has_battery: bool = False
+    # Scenes, music mode, sleep and wake-up timer, with commands recorded from the Govee app.
+    has_app_features: bool = False
 
 
 # All models use the 0x0D colour mode (RGB plus colour temperature on one command).
@@ -31,7 +33,9 @@ class ModelInfo:
 # H6159: 0x0D mode per hardcpp/GoveeBleMqttServer ("H6159r2", second hardware revision), which
 #   sends brightness as 0-255 for it. Untested here.
 MODELS: dict[str, ModelInfo] = {
-    "H6058": ModelInfo("H6058", tested=True, brightness_max=100, has_battery=True),
+    "H6058": ModelInfo(
+        "H6058", tested=True, brightness_max=100, has_battery=True, has_app_features=True
+    ),
     "H6008": ModelInfo("H6008", tested=False, brightness_max=100),
     "H613A": ModelInfo("H613A", tested=False, brightness_max=100),
     "H613D": ModelInfo("H613D", tested=False, brightness_max=100),

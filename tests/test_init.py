@@ -18,11 +18,22 @@ from custom_components.govee_ble_h6058.const import DOMAIN
 from custom_components.govee_ble_h6058.diagnostics import async_get_config_entry_diagnostics
 from custom_components.govee_ble_h6058.entity import AVAILABILITY_GRACE
 from custom_components.govee_ble_h6058.protocol import (
+    CMD_POWER,
+    CMD_SLEEP,
+    CMD_WAKE_UP,
+    SleepTimer,
+    WakeUpTimer,
+    battery_saver_frame,
     brightness_frame,
+    clock_frame,
     color_temp_frame,
+    music_frame,
     power_frame,
+    query_frame,
     rgb_frame,
+    scene_frames,
 )
+from custom_components.govee_ble_h6058.scenes import SCENES
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_COLOR_MODE,
@@ -42,6 +53,12 @@ from .conftest import ADDRESS, make_entry
 
 FROM_ADDRESS = "custom_components.govee_ble_h6058.bluetooth.async_ble_device_from_address"
 LIGHT = "light.desk_lamp"
+SAVER = "switch.desk_lamp_battery_saver"
+SENSITIVITY = "number.desk_lamp_music_sensitivity"
+SLEEP = "switch.desk_lamp_sleep_timer"
+SLEEP_DURATION = "number.desk_lamp_sleep_timer_duration"
+WAKE_UP = "switch.desk_lamp_wake_up_timer"
+WAKE_UP_TIME = "time.desk_lamp_wake_up_time"
 
 
 @pytest.fixture
@@ -72,8 +89,16 @@ async def test_setup_creates_entities_with_mac_unique_ids(
     assert ids == {
         "A1B2C3D4E5F6": LIGHT,
         "A1B2C3D4E5F6_battery": "sensor.desk_lamp_battery",
+        "A1B2C3D4E5F6_battery_saver": "switch.desk_lamp_battery_saver",
         "A1B2C3D4E5F6_charging": "binary_sensor.desk_lamp_charging",
+        "A1B2C3D4E5F6_music_sensitivity": SENSITIVITY,
         "A1B2C3D4E5F6_plugged_in": "binary_sensor.desk_lamp_plugged_in",
+        "A1B2C3D4E5F6_sleep_timer": SLEEP,
+        "A1B2C3D4E5F6_sleep_timer_duration": SLEEP_DURATION,
+        "A1B2C3D4E5F6_wake_up_brightness": "number.desk_lamp_wake_up_brightness",
+        "A1B2C3D4E5F6_wake_up_fade": "number.desk_lamp_wake_up_fade",
+        "A1B2C3D4E5F6_wake_up_time": WAKE_UP_TIME,
+        "A1B2C3D4E5F6_wake_up_timer": WAKE_UP,
     }
     # Unknown until the lamp's first status reply.
     assert hass.states.get("sensor.desk_lamp_battery").state == STATE_UNAVAILABLE
@@ -164,13 +189,13 @@ async def test_status_reply_updates_power_and_battery(hass: HomeAssistant, setup
     await hass.async_block_till_done()
     assert hass.states.get(LIGHT).state == STATE_ON
     battery = hass.states.get("sensor.desk_lamp_battery")
-    assert battery.state == "84"
+    assert battery.state == "100"
     assert battery.attributes["charge_state"] == "charging"
     assert battery.attributes["raw_status_byte"] == 0xD4
     assert hass.states.get("binary_sensor.desk_lamp_charging").state == STATE_ON
     assert hass.states.get("binary_sensor.desk_lamp_plugged_in").state == STATE_ON
 
-    _reply(entry, 0x01, bytes([0x00, 0x00, 0x50]))  # off, on battery
+    _reply(entry, 0x01, bytes([0x00, 0x00, 0x40]))  # off, on battery
     await hass.async_block_till_done()
     assert hass.states.get(LIGHT).state == STATE_OFF
     assert hass.states.get("sensor.desk_lamp_battery").state == "80"
@@ -193,11 +218,60 @@ async def test_charging_sensors_need_the_link_but_the_battery_level_stays(
     _advance(hass, AVAILABILITY_GRACE + 1)
     await hass.async_block_till_done()
     assert [hass.states.get(sensor).state for sensor in sensors] == [STATE_UNAVAILABLE] * 2
-    assert hass.states.get("sensor.desk_lamp_battery").state == "84"
+    assert hass.states.get("sensor.desk_lamp_battery").state == "100"
 
     device.handle_state(True)
     await hass.async_block_till_done()
     assert [hass.states.get(sensor).state for sensor in sensors] == [STATE_ON, STATE_ON]
+
+
+async def test_battery_saver_follows_the_lamp(hass: HomeAssistant, setup_lamp):
+    entry, _send, _stop = setup_lamp
+    device = entry.runtime_data
+    device.handle_state(True)
+    await hass.async_block_till_done()
+    assert hass.states.get(SAVER).state == STATE_UNAVAILABLE  # no status reply yet
+
+    for value, state in ((0x01, STATE_ON), (0x00, STATE_OFF), (0x07, STATE_UNAVAILABLE)):
+        _reply(entry, 0x01, bytes([0x00, 0x00, 0x94, value]))
+        await hass.async_block_till_done()
+        assert hass.states.get(SAVER).state == state
+
+
+async def test_battery_saver_needs_the_link(hass: HomeAssistant, setup_lamp):
+    entry, _send, _stop = setup_lamp
+    device = entry.runtime_data
+    device.handle_state(True)
+    _reply(entry, 0x01, bytes([0x01, 0x00, 0x94, 0x01]))
+    device.handle_state(False)
+    _advance(hass, AVAILABILITY_GRACE + 1)
+    await hass.async_block_till_done()
+    assert hass.states.get(SAVER).state == STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize(("service", "on"), [("turn_on", True), ("turn_off", False)])
+async def test_battery_saver_command_waits_for_the_lamps_report(
+    hass: HomeAssistant, setup_lamp, service: str, on: bool
+):
+    entry, send, _stop = setup_lamp
+    before, after = (STATE_OFF, STATE_ON) if on else (STATE_ON, STATE_OFF)
+    _reply(entry, 0x01, bytes([0x01, 0x00, 0x94, 0x00 if on else 0x01]))
+    await hass.services.async_call("switch", service, {ATTR_ENTITY_ID: SAVER}, blocking=True)
+    assert send.await_args.args[0] == (battery_saver_frame(on), query_frame(CMD_POWER))
+    assert hass.states.get(SAVER).state == before
+    _reply(entry, 0x01, bytes([0x01, 0x00, 0x94, 0x01 if on else 0x00]))
+    await hass.async_block_till_done()
+    assert hass.states.get(SAVER).state == after
+
+
+async def test_failed_battery_saver_command_raises(hass: HomeAssistant, setup_lamp):
+    entry, send, _stop = setup_lamp
+    _reply(entry, 0x01, bytes([0x01, 0x00, 0x94, 0x00]))
+    await hass.async_block_till_done()
+    send.side_effect = ConnectionError("no link")
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call("switch", "turn_on", {ATTR_ENTITY_ID: SAVER}, blocking=True)
+    assert hass.states.get(SAVER).state == STATE_OFF
 
 
 async def test_firmware_goes_to_the_device(
@@ -207,6 +281,9 @@ async def test_firmware_goes_to_the_device(
     _reply(entry, 0x06, b"1.01.11")
     device = device_registry.async_get_device_by_identifier((DOMAIN, ADDRESS), entry.entry_id)
     assert device.sw_version == "1.01.11"
+    _reply(entry, 0x07, b"\x033.02.02")
+    device = device_registry.async_get(device.id)
+    assert (device.sw_version, device.hw_version) == ("1.01.11", "3.02.02")
     assert device.model == "H6058"
     assert device.manufacturer == "Govee"
     assert device.name == "Desk lamp"
@@ -487,13 +564,183 @@ async def test_failed_command_goes_back_to_what_was_read(hass: HomeAssistant, se
     assert hass.states.get(LIGHT).attributes[ATTR_BRIGHTNESS] == 128
 
 
+AURORA = SCENES["H6058"]["Aurora"]
+
+
+async def _turn_on(hass: HomeAssistant, **data) -> None:
+    await hass.services.async_call(
+        "light", "turn_on", {ATTR_ENTITY_ID: LIGHT, **data}, blocking=True
+    )
+
+
+async def test_scene_and_back_to_the_colour_before(hass: HomeAssistant, setup_lamp):
+    _entry, send, _stop = setup_lamp
+    await _turn_on(hass, rgb_color=(255, 140, 0))
+    await _turn_on(hass, effect="Aurora", brightness=128)
+    assert send.await_args.args[0] == [
+        power_frame(True),
+        brightness_frame(128, 100),
+        *scene_frames(AURORA.code, AURORA.params),
+    ]
+    state = hass.states.get(LIGHT)
+    assert state.attributes["effect"] == "Aurora"
+    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.BRIGHTNESS
+    assert len(state.attributes["effect_list"]) == 49
+
+    await _turn_on(hass, brightness=50)  # dimming keeps the scene
+    assert hass.states.get(LIGHT).attributes["effect"] == "Aurora"
+
+    await _turn_on(hass, effect="off")
+    assert send.await_args.args[0] == [power_frame(True), rgb_frame(255, 140, 0)]
+    state = hass.states.get(LIGHT)
+    assert state.attributes["effect"] == "off"
+    assert state.attributes[ATTR_RGB_COLOR] == (255, 140, 0)
+
+
+async def test_scene_off_without_a_known_colour(hass: HomeAssistant, setup_lamp):
+    _entry, send, _stop = setup_lamp
+    await _turn_on(hass, effect="Aurora")
+    await _turn_on(hass, effect="off")
+    assert send.await_args.args[0] == [
+        power_frame(True),
+        color_temp_frame(light_module.DEFAULT_KELVIN),
+    ]
+
+
+async def test_colour_ends_a_scene(hass: HomeAssistant, setup_lamp):
+    await _turn_on(hass, effect="Aurora")
+    await _turn_on(hass, color_temp_kelvin=4000)
+    state = hass.states.get(LIGHT)
+    assert state.attributes["effect"] == "off"
+    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+
+
+async def test_scene_is_read_back(hass: HomeAssistant, setup_lamp):
+    entry, _send, _stop = setup_lamp
+    _reply(entry, 0x01, bytes([0x01, 0x00, 0x5C]))
+    _reply(entry, 0x05, bytes([0x04]) + AURORA.code.to_bytes(2, "little"))
+    assert hass.states.get(LIGHT).attributes["effect"] == "Aurora"
+    _reply(entry, 0x05, bytes([0x04, 0xFF, 0x7F]))  # not in the list
+    assert hass.states.get(LIGHT).attributes["effect"] == "Scene 32767"
+    _reply(entry, 0x05, RED)
+    state = hass.states.get(LIGHT)
+    assert state.attributes["effect"] == "off"
+    assert state.attributes[ATTR_RGB_COLOR] == (255, 0, 0)
+
+
+async def test_failed_scene_keeps_the_colour(hass: HomeAssistant, setup_lamp):
+    _entry, send, _stop = setup_lamp
+    await _turn_on(hass, color_temp_kelvin=4000)
+    send.side_effect = ConnectionError("no link")
+    with pytest.raises(HomeAssistantError):
+        await _turn_on(hass, effect="Aurora")
+    state = hass.states.get(LIGHT)
+    assert state.attributes["effect"] == "off"
+    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 4000
+
+
+async def test_untested_models_have_no_scenes(hass: HomeAssistant, mock_link, ble_device):
+    entry = make_entry(model="H613A", title="Strip")
+    entry.add_to_hass(hass)
+    with patch(FROM_ADDRESS, return_value=ble_device):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    _reply(entry, 0x01, bytes([0x01]))
+    _reply(entry, 0x05, bytes([0x04, 0x01, 0x00]))  # a scene set in the app
+    state = hass.states.get("light.strip")
+    assert "effect_list" not in state.attributes
+    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.RGB
+
+
+async def test_music_mode_and_sensitivity(hass: HomeAssistant, setup_lamp):
+    entry, send, _stop = setup_lamp
+
+    async def set_sensitivity(value: int) -> None:
+        await hass.services.async_call(
+            "number", "set_value", {ATTR_ENTITY_ID: SENSITIVITY, "value": value}, blocking=True
+        )
+
+    entry.runtime_data.handle_state(True)
+    await set_sensitivity(60)  # kept for later, the lamp is not in music mode
+    send.assert_not_awaited()
+    await _turn_on(hass, effect="Music: Soft")
+    assert send.await_args.args[0] == [power_frame(True), music_frame(60, soft=True)]
+    assert hass.states.get(LIGHT).attributes["effect"] == "Music: Soft"
+    await set_sensitivity(20)
+    assert send.await_args.args[0] == (
+        music_frame(20, soft=True),
+        query_frame(0x05, [0x01]),
+    )
+
+    _reply(entry, 0x01, bytes([0x01, 0x00, 0x5C]))
+    _reply(entry, 0x05, RED)  # late reply from before the command
+    assert entry.runtime_data.music_soft is True
+    with patch.object(light_module, "POWER_SYNC_HOLDOFF", 0):
+        _reply(entry, 0x05, bytes([0x0F, 0x04, 0x3A, 0x00]))  # changed in the app
+    await hass.async_block_till_done()
+    assert hass.states.get(LIGHT).attributes["effect"] == "Music: Dynamic"
+    assert hass.states.get(SENSITIVITY).state == "58"
+
+    await _turn_on(hass, rgb_color=(255, 0, 0))
+    send.reset_mock()
+    await set_sensitivity(80)
+    send.assert_not_awaited()
+
+
+async def test_sleep_timer(hass: HomeAssistant, setup_lamp):
+    entry, send, _stop = setup_lamp
+    entry.runtime_data.handle_state(True)
+    await hass.async_block_till_done()
+    assert hass.states.get(SLEEP).state == STATE_UNAVAILABLE
+    _reply(entry, 0x04, bytes([0x32]))
+    _reply(entry, 0x11, bytes([0x00, 0x1E, 0x0F, 0x0F]))
+    await hass.async_block_till_done()
+    assert hass.states.get(SLEEP).state == STATE_OFF
+    assert hass.states.get(SLEEP_DURATION).state == "15"
+
+    await hass.services.async_call("switch", "turn_on", {ATTR_ENTITY_ID: SLEEP}, blocking=True)
+    # Dims from the current brightness, not from the one stored with the timer.
+    assert send.await_args.args[0] == (SleepTimer(True, 50, 15).frame(), query_frame(CMD_SLEEP))
+    await hass.services.async_call(
+        "number", "set_value", {ATTR_ENTITY_ID: SLEEP_DURATION, "value": 130}, blocking=True
+    )
+    assert send.await_args.args[0][0] == SleepTimer(False, 30, 130).frame()
+
+
+async def test_wake_up_timer(hass: HomeAssistant, setup_lamp):
+    entry, send, _stop = setup_lamp
+    entry.runtime_data.handle_state(True)
+    _reply(entry, 0x12, bytes([0xFF, 0x64, 0x00, 0x00, 0x80, 0x0A]))
+    await hass.async_block_till_done()
+    assert hass.states.get(WAKE_UP).state == STATE_OFF
+    assert hass.states.get(WAKE_UP_TIME).state == "00:00:00"
+
+    now = dt_util.now()
+    with patch.object(dt_util, "now", return_value=now):
+        await hass.services.async_call(
+            "time", "set_value", {ATTR_ENTITY_ID: WAKE_UP_TIME, "time": "19:05:00"}, blocking=True
+        )
+    timer = WakeUpTimer(False, 100, 19, 5, 0x80, 10)
+    assert send.await_args.args[0] == (clock_frame(now), timer.frame(), query_frame(CMD_WAKE_UP))
+    _reply(entry, 0x12, timer.frame()[2:19])
+    await hass.services.async_call("switch", "turn_on", {ATTR_ENTITY_ID: WAKE_UP}, blocking=True)
+    assert send.await_args.args[0][1] == WakeUpTimer(True, 100, 19, 5, 0x80, 10).frame()
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {ATTR_ENTITY_ID: "number.desk_lamp_wake_up_fade", "value": 12},
+        blocking=True,
+    )
+    assert send.await_args.args[0][0] == WakeUpTimer(False, 100, 19, 5, 0x80, 12).frame()
+
+
 async def test_diagnostics_redacts_the_address(hass: HomeAssistant, setup_lamp):
     entry, _send, _stop = setup_lamp
     _reply(entry, 0x01, bytes([0x01, 0x00, 0x5C]))
     data = await async_get_config_entry_diagnostics(hass, entry)
     assert ADDRESS not in str(data)
     assert data["model"]["model"] == "H6058"
-    assert data["status"]["battery"] == 92
+    assert data["status"]["battery"] == 100
     assert data["status"]["charge_state"] == "full"
 
 
