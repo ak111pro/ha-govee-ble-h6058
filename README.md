@@ -23,6 +23,9 @@ command.
 - Set up in the UI: **Bluetooth discovery**, a list of discovered lamps, or a **manual MAC
   address**; one config entry (and device) per lamp, several lamps supported
 - **Light** with on/off, brightness, **RGB colour** and **colour temperature** (2200-6500 K)
+- H6058 only: the 46 **scenes** of the Govee app and its **music mode** (soft and dynamic, with
+  sensitivity) as light effects
+- H6058 only: **sleep timer** and **wake-up timer**, stored in the lamp like in the Govee app
 - **Persistent BLE link** with a keep-alive every 3 s and automatic reconnect with back-off
   (the H6058 closes an idle connection after about 8-11 s)
 - The light **follows the lamp's real power state** (physical button, after a restart); after
@@ -32,7 +35,8 @@ command.
   do not make it flap) and available again as soon as the link is back
 - H6058 only: **battery**, **charging** and **plugged in** sensors (diagnostic), read from the
   same keep-alive reply
-- **Firmware version** on the device page
+- H6058 only: **battery saver** switch, the same setting as in the Govee app
+- **Firmware and hardware version** on the device page
 - English and German translations, diagnostics download (MAC address redacted)
 
 ## Supported models
@@ -96,30 +100,37 @@ on the device page and Home Assistant offers to rename the entity ids as well.
 
 | Entity | Type | Description |
 | --- | --- | --- |
-| *(device name)* | light | On/off, brightness, RGB, colour temperature |
-| Battery | sensor (diagnostic) | H6058 only. Rough level (the Govee app shows only a coarse icon); plateaus around 84 % while charging and reads 92 % when full on the charger. Attributes `raw_status_byte`, `charge_state` (`charging` / `full` / `unplugged`), `charging` |
+| *(device name)* | light | On/off, brightness, RGB, colour temperature; H6058 also scenes and music mode (effects) |
+| Battery | sensor (diagnostic) | H6058 only. Level in steps of 20 %: the lamp reports only six levels (0-5), like the coarse icon in the Govee app. Attributes `raw_status_byte`, `charge_state` (`charging` / `full` / `unplugged`), `charging` |
 | Charging | binary sensor (diagnostic) | H6058 only. Matches the Govee app's charging icon |
 | Plugged in | binary sensor (diagnostic) | H6058 only. External power connected; plugged in and not charging means full |
+| Bluetooth connection | switch (configuration) | Off releases the lamp, so the Govee app can connect. Any command from Home Assistant turns it on again. Stays off after a restart |
+| Battery saver | switch (configuration) | H6058 only. The Govee app's battery saver mode; shows the setting the lamp reports |
+| Music sensitivity | number (configuration) | H6058 only. 0-99; used at once in music mode, otherwise the next time it starts |
+| Sleep timer | switch | H6058 only. Dims the lamp from its current brightness to off |
+| Sleep timer duration | number (configuration) | H6058 only. In minutes |
+| Wake-up timer | switch | H6058 only. Brightens the lamp up to the wake-up time; repeat days can only be set in the Govee app |
+| Wake-up time, fade, brightness | time and numbers (configuration) | H6058 only. Settings of the wake-up timer. The fade (10 minutes or more) ends at the wake-up time, so set the timer at least that far ahead. The lamp's clock is set on every connection and then hourly |
 
-The light, *Charging* and *Plugged in* turn unavailable when the lamp has been out of reach for
-45 seconds. *Battery* keeps the last level, so you can still see it when the lamp has run empty.
+Everything except *Battery* and *Bluetooth connection* turns unavailable when the lamp has been out of reach for 45 seconds.
+*Battery* keeps the last level, so you can still see it when the lamp has run empty.
 
-Brightness and colour are read back from the lamp while it is on, right after connecting and then
-about every 9 seconds. So they are also right after a restart, or when they were changed with the
+Brightness, colour and scene are read back from the lamp while it is on, right after connecting
+and then about every 9 seconds. So they are also right after a restart, or when they were changed with the
 lamp's button. Tested on the H6058 only; a lamp that does not answer these queries keeps showing
 the last values Home Assistant set.
 
 ## Limitations
 
 - **One controller at a time.** While Home Assistant holds the connection, the Govee app
-  cannot connect to the lamp over Bluetooth (and vice versa). Disable the integration entry
-  when you need the app.
+  cannot connect to the lamp over Bluetooth (and vice versa). Turn off *Bluetooth
+  connection* when you need the app.
 - **Responsiveness over battery runtime** (H6058 on battery): the lamp stays connected all the
   time so every command lands at once. That keeps its Bluetooth radio busy, so the battery runs
   down somewhat faster than on an unconnected lamp. This is a deliberate choice.
-- **No scenes or effects**, no music mode, no segment control.
-- The battery value is a rough, undocumented reading from the lamp's status reply, not a
-  calibrated percentage.
+- No segment control, no own (DIY) scenes. The scene list is built in; scenes Govee adds later
+  show up as *Scene* and their number.
+- The battery value moves in steps of 20 %, because the lamp reports only six levels.
 
 ## Privacy
 

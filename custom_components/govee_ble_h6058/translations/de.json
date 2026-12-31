@@ -104,6 +104,39 @@
           }
         }
       }
+    },
+    "switch": {
+      "bluetooth_connection": {
+        "name": "Bluetooth-Verbindung"
+      },
+      "battery_saver": {
+        "name": "Energiesparmodus"
+      },
+      "sleep_timer": {
+        "name": "Einschlaftimer"
+      },
+      "wake_up_timer": {
+        "name": "Aufwachtimer"
+      }
+    },
+    "number": {
+      "music_sensitivity": {
+        "name": "Musikempfindlichkeit"
+      },
+      "sleep_timer_duration": {
+        "name": "Dauer des Einschlaftimers"
+      },
+      "wake_up_fade": {
+        "name": "Aufwach-Übergang"
+      },
+      "wake_up_brightness": {
+        "name": "Aufwach-Helligkeit"
+      }
+    },
+    "time": {
+      "wake_up_time": {
+        "name": "Aufwachzeit"
+      }
     }
   },
   "exceptions": {

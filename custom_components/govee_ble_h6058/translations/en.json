@@ -104,6 +104,39 @@
           }
         }
       }
+    },
+    "switch": {
+      "bluetooth_connection": {
+        "name": "Bluetooth connection"
+      },
+      "battery_saver": {
+        "name": "Battery saver"
+      },
+      "sleep_timer": {
+        "name": "Sleep timer"
+      },
+      "wake_up_timer": {
+        "name": "Wake-up timer"
+      }
+    },
+    "number": {
+      "music_sensitivity": {
+        "name": "Music sensitivity"
+      },
+      "sleep_timer_duration": {
+        "name": "Sleep timer duration"
+      },
+      "wake_up_fade": {
+        "name": "Wake-up fade"
+      },
+      "wake_up_brightness": {
+        "name": "Wake-up brightness"
+      }
+    },
+    "time": {
+      "wake_up_time": {
+        "name": "Wake-up time"
+      }
     }
   },
   "exceptions": {

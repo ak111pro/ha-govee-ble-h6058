@@ -23,5 +23,6 @@ async def async_get_config_entry_diagnostics(
         "model": asdict(device.model),
         "firmware": device.firmware,
         "connected": device.connected,
+        "released": device.link.released,
         "status": {**asdict(status), "charge_state": status.charge_state} if status else None,
     }
